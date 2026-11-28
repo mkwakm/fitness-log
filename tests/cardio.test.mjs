@@ -97,5 +97,13 @@ export default async function (t) {
   });
   t.eq(legacy, { mode: false, text: '20회', min: 20 }, '예전 기록(횟수로 적은 사이클)은 그 모양 그대로');
   t.ok(await page.evaluate(() => !cardioMode({ name: '벤치프레스', sets: [{ min: 10 }] })), '유산소가 아닌 운동은 모드 아님');
+  // ── 루틴·1RM 그래프와 만날 때 ──
+  const rt = await page.evaluate(() => routineFrom([{ name: '러닝머신', sets: [{ min: 30, km: 5 }] }, { name: '벤치프레스', sets: [{ weight: 80, reps: 8 }] }]));
+  t.ok(!('reps' in rt[0]) && rt[1].reps === 8, '루틴에 유산소는 횟수 없이 저장');
+  await page.evaluate(() => { state.profile.split = { days: ['유산소날'], rest: [] }; state.profile.routines = { 유산소날: [{ name: '러닝머신', sets: 1, reps: 10 }] }; day().workouts = []; day().split = null; save(); render(); });
+  const splitText = await text(page, '#splitCard');
+  t.ok(splitText.includes('러닝머신 1세트') && !splitText.includes('10회'), `분할 카드의 루틴 목록에 유산소는 "×회" 없이 (${splitText.slice(0, 60)})`);
+  await page.evaluate(() => renderLiftChart());
+  t.ok(!(await page.$$eval('#liftPick option', (els) => els.map((e) => e.value))).includes('러닝머신'), '1RM 그래프 운동 고르기에 유산소는 없음');
   t.noErrors(page);
 }

@@ -67,14 +67,9 @@ export function makeT(browser, name) {
         if (!text.startsWith('Failed to load resource')) page.errors.push(text);
       });
       page.on('dialog', (d) => (dialog ? dialog(d) : d.accept()));
-      if (!onboarding) {
-        await page.addInitScript(() => {
-          try {
-            const u = JSON.parse(localStorage.getItem('fitness-log-ui') || '{}');
-            if (!u.onboarded) localStorage.setItem('fitness-log-ui', JSON.stringify({ ...u, onboarded: 1 }));
-          } catch { /* 저장 공간이 막힌 테스트 */ }
-        });
-      }
+      // 안내를 본 것으로: localStorage가 아니라 창 변수로 알린다. init 스크립트는 문서가 막 생길 때 돌아서,
+      // 거기서 localStorage를 만지면(file://) 새로고침 뒤 저장된 기록이 빈 것으로 읽히는 일이 3번에 1번꼴로 났다.
+      if (!onboarding) await page.addInitScript(() => { window.SKIP_ONBOARDING = true; });
       if (init) await page.addInitScript(init.fn ?? init, init.arg);
       await page.goto(url);
       await page.waitForSelector('#mealList', { state: 'attached' });

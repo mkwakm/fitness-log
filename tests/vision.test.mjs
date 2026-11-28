@@ -89,7 +89,8 @@ export default async function (t) {
   await A.click('[data-vision="on"]');
   t.ok(await until(A, 'new'), '배운 게 없으면 "아직 모르는 음식"');
   t.eq(await A.evaluate(() => readUi().vision), 'on', '동의는 이 기기 화면 상태에 기억');
-  t.ok(!(await A.evaluate(() => JSON.stringify(state))).includes('vision'), '동의는 기록(동기화·백업)엔 안 들어감');
+  // "provisional"(새 기기 설정 표시)에도 vision이 들어 있어서 따옴표로 감싼 키·값만 본다
+  t.ok(!/"vision"/.test(await A.evaluate(() => JSON.stringify(state))), '동의는 기록(동기화·백업)엔 안 들어감');
   t.eq(await A.evaluate(() => document.activeElement?.id), 'foodName', '이름 칸으로 커서를 옮김');
   const firstPhoto = await A.evaluate(() => pendingPhoto);
   await addNamed(A, '부대찌개', '1그릇');

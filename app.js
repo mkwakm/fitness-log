@@ -112,12 +112,14 @@ function sanitizeDays(days) {
 }
 function load() {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+    const text = localStorage.getItem(STORAGE_KEY);
+    const raw = JSON.parse(text) || {};
     const profile = raw.profile && typeof raw.profile === 'object' ? raw.profile : {};
     migrateProfile(profile);
-    return { days: sanitizeDays(raw.days), profile: { ...DEFAULT_PROFILE, ...profile } };
+    // 아무것도 없던 기기의 설정은 "임시" — 다른 기기 기록을 가져오면 그쪽 설정(루틴·MET·부위…)이 이긴다 (sync.js의 profileSettled)
+    return { days: sanitizeDays(raw.days), profile: { ...DEFAULT_PROFILE, ...profile, ...(text === null ? { provisional: true } : {}) } };
   } catch {
-    return { days: {}, profile: { ...DEFAULT_PROFILE } };
+    return { days: {}, profile: { ...DEFAULT_PROFILE, provisional: true } };
   }
 }
 // 저장된 profile을 지금 모양으로 고친다. 읽을 때(load)와 다른 기기의 profile을 받을 때(sync.js) 부른다.
@@ -1822,16 +1824,16 @@ function renderBodyPhotos() {
   box.innerHTML = `
     <div class="body-cmp">${pair.map((p, i) => `
       <figure>
-        <img data-body-photo="${p.id}" alt="${i ? '후' : '전'} ${fmtDate(p.date)}">
+        <img data-body-photo="${esc(p.id)}" alt="${i ? '후' : '전'} ${fmtDate(p.date)}">
         <figcaption>
-          <select data-body-cmp="${i}" aria-label="${i ? '후' : '전'} 사진">${list.map((x) => `<option value="${x.id}"${x === p ? ' selected' : ''}>${name(x)}</option>`).join('')}</select>
+          <select data-body-cmp="${i}" aria-label="${i ? '후' : '전'} 사진">${list.map((x) => `<option value="${esc(x.id)}"${x === p ? ' selected' : ''}>${name(x)}</option>`).join('')}</select>
           <span>${kg(p)}</span>
         </figcaption>
       </figure>`).join('')}
     </div>
     <div class="body-strip">${list.slice().reverse().map((p) => `
-      <div class="body-thumb"><img data-body-photo="${p.id}" alt="${fmtDate(p.date)} 눈바디"><span>${name(p)}</span>
-        <button class="del" data-body-del="${p.date}|${p.id}" aria-label="${fmtDate(p.date)} 사진 지우기">✕</button></div>`).join('')}
+      <div class="body-thumb"><img data-body-photo="${esc(p.id)}" alt="${fmtDate(p.date)} 눈바디"><span>${name(p)}</span>
+        <button class="del" data-body-del="${p.date}|${esc(p.id)}" aria-label="${fmtDate(p.date)} 사진 지우기">✕</button></div>`).join('')}
     </div>`;
   fillBodyPhotos();
 }
@@ -1889,10 +1891,11 @@ function liftHistory(name) {
 }
 
 function renderLiftChart() {
-  const names = [...new Set(Object.keys(state.days).sort().reverse()
+  const all = [...new Set(Object.keys(state.days).sort().reverse()
     .flatMap((d) => state.days[d].workouts.map((w) => w.name)))];
+  const names = all.filter((n) => !isCardioName(n));   // 유산소는 1RM이 없다 (운동 상세의 거리 그래프로)
   $('#liftPick').hidden = $('#liftDetail').hidden = !names.length;
-  if (!names.length) { $('#liftChart').innerHTML = '<p class="muted">아직 운동 기록이 없어요.</p>'; return; }
+  if (!names.length) { $('#liftChart').innerHTML = `<p class="muted">${all.length ? '1RM을 낼 근력 운동 기록이 없어요.' : '아직 운동 기록이 없어요.'}</p>`; return; }
 
   // 처음 열었을 땐 중량 기록이 가장 많은 운동을 보여준다 (빈 그래프로 시작하지 않게)
   if (!names.some((n) => metKey(n) === metKey(liftPick))) {
@@ -3483,7 +3486,8 @@ function routineFrom(workouts) {
     ...(runIdx.has(w) ? { ss: runIdx.get(w) } : {}),
     sets: w.sets.length,
     // 세트마다 횟수가 다르면(12·10·8) 그 모양을, 같으면 숫자 하나 — 예전 루틴과도 맞는다
-    reps: new Set(w.sets.map((x) => Number(x.reps) || 0)).size > 1 ? w.sets.map((x) => Number(x.reps) || 0) : (Number(w.sets[0]?.reps) || 10),
+    // 유산소는 횟수가 없다 (지난번 시간·거리를 따른다)
+    ...(cardioMode(w) ? {} : { reps: new Set(w.sets.map((x) => Number(x.reps) || 0)).size > 1 ? w.sets.map((x) => Number(x.reps) || 0) : (Number(w.sets[0]?.reps) || 10) }),
     minutes: w.minutes ?? null,
   }));
 }
@@ -3683,6 +3687,7 @@ function applyProgram(key) {
 }
 let onboardStep = 0;
 function needsOnboarding() {
+  if (window.SKIP_ONBOARDING) return false;   // 테스트용 (사진 인식의 FAKE_VISION처럼 init 스크립트가 심는다)
   return !readUi().onboarded && !recordedDays() && !splitCfg() && !Object.keys(state.profile.routines || {}).length;
 }
 function openOnboard(step = 0) {
@@ -3786,7 +3791,7 @@ function renderSplit() {
     ${last ? `<p class="split-last">↩ 지난번 ${esc(label)} <span class="muted">${fmtDate(last.date)} · ${last.workouts.length}종</span></p>
       <ul class="split-list">${last.workouts.slice(0, 10).map((w) => `<li><b>${esc(w.name)}</b> <span class="muted">${esc(setsText(w))}</span></li>`).join('')}</ul>`
       : routine?.length ? `<p class="split-last">${esc(label)} 루틴 <span class="muted">${routine.length}종</span></p>
-      <ul class="split-list">${routine.slice(0, 10).map((it) => `<li><b>${esc(it.name)}</b> <span class="muted">${it.sets}세트 × ${Array.isArray(it.reps) ? it.reps.join('/') : it.reps}회</span></li>`).join('')}</ul>`
+      <ul class="split-list">${routine.slice(0, 10).map((it) => `<li><b>${esc(it.name)}</b> <span class="muted">${it.sets}세트${isCardioName(it.name) || it.reps == null ? '' : ` × ${Array.isArray(it.reps) ? it.reps.join('/') : it.reps}회`}</span></li>`).join('')}</ul>`
       : `<p class="hint">아직 ${esc(label)} 기록이 없어요. 오늘 하는 운동이 다음번 ${esc(label)}의 기준이 돼요.</p>`}
     <div class="split-actions">
       ${last ? `<button type="button" class="primary" data-split-start="${esc(label)}">지난번 ${esc(label)}대로 시작</button>`

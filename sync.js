@@ -74,8 +74,21 @@ function mergeDay(mine, theirs) {
   };
 }
 
+// 새 기기에서 만든 profile(처음 설정·밝기 정도만 만진 것)은 "임시"다(load()가 빈 기기에서 provisional을 붙인다).
+// 이미 쓰던 기기의 profile과 합칠 때 수정 시각만 보면 방금 만진 새 기기가 이겨서 루틴·직접 정한 MET·부위·
+// 끼니 세트가 통째로 사라진다(반대로 새 기기 파일을 쓰던 기기가 가져와도 마찬가지). 기록이 일주일치 쌓이면 그 기기도 "쓰던 기기".
+const SETTLED_DAYS = 7;
+function profileSettled(profile, days) {
+  if (!profile?.provisional) return true;
+  return Object.values(days || {}).filter((d) => d && typeof d === 'object' && !isEmptyDay(safeDay(d))).length >= SETTLED_DAYS;
+}
+
 function mergeState(remote) {
   if (!remote || typeof remote !== 'object' || !remote.days) throw new Error('형식 오류');
+  // profile을 누가 가질지는 날짜를 합치기 전에 정한다 (합치고 나면 새 기기에도 기록이 생겨 "쓰던 기기"처럼 보인다)
+  const hasProfile = !!remote.profile && typeof remote.profile === 'object';
+  const mineSettled = profileSettled(state.profile, state.days);
+  const theirsSettled = hasProfile && profileSettled(remote.profile, remote.days);
   let changed = 0;
   for (const [date, rd] of Object.entries(remote.days)) {
     if (!rd || typeof rd !== 'object') continue;
@@ -93,8 +106,11 @@ function mergeState(remote) {
       changed += 1;
     }
   }
-  if ((remote.profile?.updatedAt || 0) > (state.profile.updatedAt || 0)) {
-    state.profile = migrateProfile({ ...DEFAULT_PROFILE, ...remote.profile });   // 예전 모양의 profile일 수도 있다
+  if (hasProfile) {
+    // 한쪽만 임시(새 기기)면 쓰던 쪽이 이긴다. 둘 다 같은 처지면 예전처럼 최근에 고친 쪽.
+    const newer = (remote.profile.updatedAt || 0) > (state.profile.updatedAt || 0);
+    const take = mineSettled !== theirsSettled ? theirsSettled : newer;
+    if (take) state.profile = migrateProfile({ ...DEFAULT_PROFILE, ...remote.profile });   // 예전 모양의 profile일 수도 있다
   }
   return changed;
 }
