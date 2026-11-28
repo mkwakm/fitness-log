@@ -992,6 +992,13 @@ body.has-dock main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .lift-pick { width: 100%; min-height: 44px; margin-bottom: 10px; }
 #liftDetail[hidden], .lift-pick[hidden] { display: none; }
 .data-body { display: flex; flex-direction: column; gap: 12px; }
+/* 끼니 세트: 식단 폼의 끼니 아래 버튼 줄, 끼니 카드 머리의 "세트로 저장" */
+.set-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.set-chips[hidden] { display: none; }
+.set-chip { display: inline-flex; align-items: baseline; gap: 6px; min-height: 40px; padding: 8px 12px; font-size: 0.92rem; font-weight: 600; }
+.set-chip small { color: var(--muted); font-weight: 500; font-size: 0.78rem; }
+.meal-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.meal-head .set-save { margin-left: auto; min-height: 40px; padding: 0 2px; font-size: 0.82rem; font-weight: 500; }
 /* 몸 변화 창: 칸 4개(2×2) · 지표 고르기 · 그래프 · 눈바디 전/후 + 사진 줄 */
 .body-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin-bottom: 14px; }
 .body-when { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 0.85rem; }

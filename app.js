@@ -1264,7 +1264,8 @@ function renderMeals() {
     if (!list.length) return '';
     const sub = list.reduce((s, m) => s + (Number(m.kcal) || 0), 0);
     const subP = Math.round(list.reduce((s, m) => s + (Number(m.protein) || 0), 0));
-    return `<div class="card"><h3>${type} <span class="muted">${sub ? sub + ' kcal' : ''}${subP ? ` · 단백질 ${subP}g` : ''}</span></h3>
+    return `<div class="card"><h3 class="meal-head">${type} <span class="muted">${sub ? sub + ' kcal' : ''}${subP ? ` · 단백질 ${subP}g` : ''}</span>
+      ${list.length >= 2 ? `<button type="button" class="link-btn set-save" data-save-meal-set="${type}">세트로 저장</button>` : ''}</h3>
       ${list.map((m) => `<div class="item">
         ${m.photo ? `<span class="photo-wrap"><img data-photo="${esc(m.photo)}" alt="" loading="lazy"></span>` : ''}
         <div class="grow">${esc(m.name)} <span class="muted">${esc(m.amount)}${m.kcal ? ' · ' + m.kcal + ' kcal' : ''}${m.protein ? ' · 단백질 ' + m.protein + 'g' : ''}</span></div>
@@ -1386,13 +1387,59 @@ function renderWater() {
 
 function renderMyFoods() {
   const foods = Object.entries(state.profile.foods || {});
-  $('#myFoods').innerHTML = foods.length
+  const sets = mealSets();
+  $('#myFoods').innerHTML = (sets.length
+    ? `<div class="card"><h3>끼니 세트</h3>
+        ${sets.map((s) => `<div class="item">
+          <div class="grow">${esc(s.name)} <span class="muted">${s.items.map((it) => esc(it.name)).join(', ')} · ${setKcal(s)} kcal</span></div>
+          <button class="del" data-del-meal-set="${esc(s.id)}" aria-label="${esc(s.name)} 세트 지우기">✕</button>
+        </div>`).join('')}</div>`
+    : '') + (foods.length
     ? `<div class="card"><h3>내가 등록한 음식</h3>
         ${foods.map(([key, f]) => `<div class="item">
           <div>${esc(key)} <span class="muted">100g당 ${f.kcal100} kcal${f.protein ? ` · 단백질 ${f.protein}g` : ''}</span></div>
           <button class="del" data-del-food="${esc(key)}" aria-label="삭제">✕</button>
         </div>`).join('')}</div>`
-    : '';
+    : '');
+  renderMealSets();
+}
+
+// ---------- 끼니 세트 ----------
+// 아침이 늘 "그릭요거트+바나나+커피"면 한 번 눌러 끼니째 넣는다 (사용자: 식단은 적는 게 귀찮아서 안 하게 된다).
+// profile.mealSets = [{ id, name, items: [{ name, amount, kcal, protein }] }] — 끼니는 넣을 때 폼에서 고른 것.
+// 칼로리는 저장할 때 값 그대로 (직접 고친 칼로리도 살린다).
+function mealSets() {
+  return Array.isArray(state.profile.mealSets)
+    ? state.profile.mealSets.filter((s) => s && typeof s.id === 'string' && Array.isArray(s.items) && s.items.length)
+    : [];
+}
+function setKcal(s) {
+  return s.items.reduce((n, it) => n + nonNeg(it.kcal), 0).toLocaleString();
+}
+function renderMealSets() {
+  const sets = mealSets();
+  const box = $('#mealSets');
+  box.hidden = !sets.length;
+  box.innerHTML = sets.map((s) => `<button type="button" class="set-chip" data-use-meal-set="${esc(s.id)}">${esc(s.name)}<small>${setKcal(s)} kcal</small></button>`).join('');
+}
+function saveMealSet(type) {
+  const list = day().meals.filter((m) => m.type === type);
+  if (list.length < 2) return false;
+  const guess = list.slice(0, 2).map((m) => m.name).join('+') + (list.length > 2 ? ` 외 ${list.length - 2}` : '');
+  const name = (prompt('세트 이름', guess) ?? '').trim();
+  if (!name) return false;
+  const items = list.map((m) => ({ name: m.name, amount: m.amount || '', kcal: nonNeg(m.kcal) || null, protein: nonNeg(m.protein) || null }));
+  // 같은 이름이면 새 내용으로 바꾼다 (세트를 고치는 방법)
+  state.profile.mealSets = [...mealSets().filter((s) => s.name !== name), { id: uid(), name, items }];
+  return true;
+}
+function useMealSet(id) {
+  const set = mealSets().find((s) => s.id === id);
+  if (!set) return false;
+  const type = $('#mealType').value;
+  pushUndo(`'${set.name}' ${type}에 넣음`);      // 잘못 눌렀으면 되돌리기
+  set.items.forEach((it) => day().meals.push({ id: uid(), type, name: it.name, amount: it.amount || '', kcal: it.kcal ?? null, protein: it.protein ?? null, photo: null }));
+  return true;
 }
 
 // 오운완 카드를 띄울 날: 운동이 있고, 완료한 세트가 있거나 지난 날짜(체크를 안 쓰는 사람도 있다)
@@ -2116,6 +2163,9 @@ const HELP = [
     <br>식단 탭 하루 목표에서 <b>목표 + 소모 − 섭취 = 남은 칼로리</b>로 알려줘요.
     <br>체중 칸엔 마지막으로 적은 체중이 들어가 있어요. 바뀌었을 때만 고치면 그 날 체중으로 기록돼요.
 `],
+  ['끼니 세트', `늘 같이 먹는 것은 끼니째 저장해 두세요. 식단 목록의 끼니 이름 옆 <b>세트로 저장</b>(두 개 이상일 때) → 이름을 정하면,
+    다음부터 식단 폼의 끼니 고르기 아래 버튼 한 번으로 그 음식들이 <b>위에서 고른 끼니</b>에 다 들어가요. 칼로리는 저장할 때 값 그대로예요.
+    같은 이름으로 다시 저장하면 바뀌고, 맨 아래 <b>끼니 세트</b>에서 지울 수 있어요. 잘못 넣었으면 되돌리기.`],
   ['몸 변화', `三 메뉴 → <b>몸 변화</b>에 체중·체지방률·골격근량·허리 둘레를 날짜별로 적어요(인바디 결과를 옮겨 적으면 돼요). 칸이 비어 있으면 지난 값이 흐리게 보여요.
     체중만으론 근육이 늘고 지방이 빠지는 변화가 안 보여서 지표마다 그래프를 따로 봐요. <b>눈바디</b>는 같은 자세로 찍은 사진을 날짜별로 모아 전·후 둘을 나란히 견줘요.
     사진은 이 기기에만 있고 평소 동기화엔 안 들어가요(<b>사진까지 내보내기</b>로 옮겨요).`],
@@ -4428,6 +4478,15 @@ document.addEventListener('click', (e) => {
     if (!confirm(`${fmtDate(ds.copyMeals)} 식단 ${src.meals.length}개를 ${fmtDate(currentDate)}로 불러올까요?`)) return;
     src.meals.forEach((m) => day().meals.push({ ...m, id: uid() }));
     showTab('meals');
+  } else if (ds.saveMealSet) {
+    if (!saveMealSet(ds.saveMealSet)) return;
+  } else if (ds.useMealSet) {
+    if (!useMealSet(ds.useMealSet)) return;
+  } else if (ds.delMealSet) {
+    const set = mealSets().find((s) => s.id === ds.delMealSet);
+    if (!set || !confirm(`끼니 세트 '${set.name}'을(를) 지울까요? 이미 넣은 식단은 그대로예요.`)) return;
+    pushUndo(`세트 '${set.name}' 삭제함`);
+    state.profile.mealSets = mealSets().filter((s) => s.id !== ds.delMealSet);
   } else if (ds.delFood) {
     if (!confirm(`등록한 음식 '${ds.delFood}'을(를) 지울까요?`)) return;
     pushUndo(`등록 음식 '${ds.delFood}' 삭제함`);

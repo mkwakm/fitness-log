@@ -82,6 +82,8 @@
         <select id="mealType">
           <option>아침</option><option>점심</option><option>저녁</option><option>간식</option>
         </select>
+        <!-- 끼니 세트: 늘 같이 먹는 것을 한 번에 (위에서 고른 끼니로 들어간다). 세트가 없으면 숨김 -->
+        <div id="mealSets" class="set-chips" hidden></div>
         <!-- 몇 글자만 쳐도 아래에 후보 (자주 먹은 음식이 위). "자주 먹는 음식" 칩 대신 (사용자 요구) -->
         <div class="food-name-wrap">
           <input id="foodName" placeholder="음식 이름 (예: 닭가슴살, 밥, 라면)" required autocomplete="off"
