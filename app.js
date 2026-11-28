@@ -491,11 +491,17 @@ function autoMet(name) {
 // 시간을 직접 적었으면 그 값이 사실이므로 그대로 쓰고, 안 적었으면 완료한 세트 수로 추정한다.
 function minutesOf(w) {
   const m = Number(w.minutes);
+  if (m > 0) return m;
+  // 유산소는 적은 시간이 곧 운동 시간 (워밍업 걷기도 넣는다)
+  if (cardioMode(w)) {
+    const t = [...countedSets(w), ...warmupsCounted(w)].reduce((n, s) => n + nonNeg(s.min), 0);
+    if (t > 0) return Math.round(t);
+  }
   // 워밍업도 시간은 든다 — 볼륨·기록에선 빼도 시간(→ 소모 칼로리) 추정엔 넣는다
-  return m > 0 ? m : (countedSets(w).length + warmupsCounted(w).length) * MIN_PER_SET;
+  return (countedSets(w).length + warmupsCounted(w).length) * MIN_PER_SET;
 }
 function isEstimated(w) {
-  return !(Number(w.minutes) > 0);
+  return !(Number(w.minutes) > 0) && !(cardioMode(w) && w.sets.some((s) => nonNeg(s.min) > 0));
 }
 // 소모 칼로리 = MET × 체중(kg) × 시간(h)
 function burnOf(w, weight = bodyWeight()) {
@@ -563,8 +569,53 @@ function dropsOf(s) {
 function segsOf(s) {
   return [s, ...dropsOf(s)];
 }
+// ---------- 유산소 ----------
+// 러닝·사이클·로잉 같은 유산소는 무게×횟수가 아니라 시간(분)·거리(km)로 적는다: set = { min, km, warmup?, done }.
+// 부위가 유산소인 운동이 그렇다. 예전에 무게×횟수로 적어 둔 기록은 그 모양 그대로 보여 준다(기록을 바꾸지 않는다).
+function isCardioName(name) {
+  return !!name && partOf(name) === '유산소';
+}
+function isCardioSet(s) {
+  return !!s && typeof s === 'object' && ('min' in s || 'km' in s);
+}
+function cardioMode(w) {
+  if (!w || !isCardioName(w.name)) return false;
+  const sets = Array.isArray(w.sets) ? w.sets : [];
+  return sets.some(isCardioSet) || !sets.some((s) => Number(s.weight) > 0 || Number(s.reps) > 0);
+}
+function cardioRow(s = {}) {
+  return { min: s?.min ?? null, km: s?.km ?? null, ...(s?.warmup ? { warmup: true } : {}) };
+}
+function cardioText(s) {
+  const m = nonNeg(s?.min);
+  const k = nonNeg(s?.km);
+  return [m ? `${m}분` : '', k ? `${k}km` : ''].filter(Boolean).join(' ') || '-';
+}
+function cardioSum(w) {
+  const sets = countedSets(w);
+  return {
+    min: Math.round(sets.reduce((n, s) => n + nonNeg(s.min), 0) * 10) / 10,
+    km: Math.round(sets.reduce((n, s) => n + nonNeg(s.km), 0) * 100) / 100,
+  };
+}
+// 페이스: 1km에 몇 분 (러닝에서 흔히 보는 값). 시간·거리가 둘 다 있을 때만
+function paceText(min, km) {
+  if (!(min > 0) || !(km > 0)) return '';
+  const sec = Math.round((min * 60) / km);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}/km`;
+}
+function cardioSummary(w, { pace = true } = {}) {
+  const { min, km } = cardioSum(w);
+  return [min ? `${min}분` : '', km ? `${km}km` : '', pace ? paceText(min, km) : ''].filter(Boolean).join(' · ');
+}
+// ± 버튼 한 번에 바뀌는 양, 비웠을 때 값
+function fieldStep(field) {
+  return field === 'weight' ? (Number(state.profile.weightStep) || 2.5) : field === 'km' ? 0.5 : 1;
+}
+
 // 세트를 새로 만들 때(세트 추가·불러오기·지난번대로) 드롭 모양도 같이 옮긴다
 function copySet(s) {
+  if (isCardioSet(s)) return { ...cardioRow(s), done: false };
   const drops = dropsOf(s).map((d) => ({ weight: d.weight ?? null, reps: d.reps ?? 0 }));
   return { weight: s.weight ?? null, reps: s.reps ?? 0, ...(s.warmup ? { warmup: true } : {}), ...(drops.length ? { drops } : {}), done: false };
 }
@@ -684,6 +735,7 @@ function personalBest(name) {
 // 지난번에 목표 횟수를 다 채웠으면 다음엔 조금 올리라고 알려준다.
 // "다 채웠다"는 완료 체크한 세트가 2개 이상이고, 그 세트들의 횟수가 모두 첫 세트 이상인 경우.
 function overloadTip(name, before = currentDate) {
+  if (isCardioName(name)) return null;      // 유산소는 무게·횟수를 올리는 운동이 아니다
   const last = lastRecord(name, before);
   if (!last) return null;
   const sets = countedSets(last.workout);
@@ -709,6 +761,12 @@ function overloadTip(name, before = currentDate) {
 // 루틴 불러오기는 "최근 기록 그대로"라고 말하므로 올리지 않는다. reps를 주면(루틴) 횟수는 그걸 쓴다.
 function setsLikeLast(name, count = 0, reps = null, { progress = false } = {}) {
   const last = lastRecord(name, shiftDate(currentDate, 1));   // 오늘 것까지 포함해서 가장 최근
+  if (isCardioName(name)) {
+    // 유산소: 지난번 시간·거리 그대로 (무게×횟수로 적던 예전 기록이면 빈 칸 하나)
+    const prev = last && cardioMode(last.workout) ? last.workout.sets : [];
+    const n = Math.max(1, Number(count) || prev.length || 1);
+    return Array.from({ length: n }, (_, i) => ({ ...cardioRow(prev[Math.min(i, prev.length - 1)]), done: false }));
+  }
   const src = last ? last.workout.sets : [];
   const tip = progress ? overloadTip(name) : null;
   const bump = tip?.kind === 'weight' ? tip.step : 0;
@@ -744,6 +802,7 @@ function lastRecord(name, before = currentDate) {
 }
 // 세트를 "60kg×10, 60×10" 처럼 짧게
 function setsText(w) {
+  if (cardioMode(w)) return w.sets.map((s) => (s.warmup ? 'W ' : '') + cardioText(s)).join(', ');
   const one = (s, first) => {
     const reps = Number(s.reps) || 0;
     const kg = Number(s.weight) || 0;
@@ -1482,6 +1541,7 @@ function renderWorkouts() {
       <button data-ss-link="${w.id}:${next.id}">${ic('link')}${linked ? '슈퍼세트 · 풀기' : '아래 운동과 슈퍼세트로 묶기'}</button></div>`
       : '';
     const vol = volumeOf(w);
+    const cardio = cardioMode(w);
     const done = doneCount(w);
     const pr = personalBest(w.name);
     const prText = !pr ? ''
@@ -1520,7 +1580,7 @@ function renderWorkouts() {
     </details>
     <input class="ex-note" type="text" placeholder="메모 (그립, 자세, 컨디션…)"
            value="${esc(w.note ?? '')}" data-ex-note="${w.id}">
-    <div class="set-table">
+    ${cardio ? cardioTableHtml(w) : `<div class="set-table">
       <div class="set-row head"><span>세트</span><span>중량(kg)</span><span>횟수</span><span></span></div>
       ${w.sets.map((s, i) => `<div class="set-row ${s.done ? 'done' : ''}">
         <button class="set-no ${s.warmup ? 'warm' : ''}" data-toggle="${w.id}:${i}" title="${s.warmup ? '워밍업 세트 (볼륨·기록에서 빠져요) · ' : ''}완료 표시">${s.warmup ? 'W' : setNo(w, i)}${s.done ? ' ✓' : ''}</button>
@@ -1537,15 +1597,15 @@ function renderWorkouts() {
         <button class="del" data-del-set="${w.id}:${i}" aria-label="세트 삭제">✕</button>
       </div>${dropRowsHtml(w, i, s)}${justDone?.s === s ? `<button class="drop-inline" data-drop-add="${w.id}:${i}">↘ 무게 내려 이어 했으면 드롭 추가</button>` : ''}`).join('')}
     </div>
-    ${plateLineHtml(w)}
+    ${plateLineHtml(w)}`}
     <div class="set-btns">
       <button data-add-set="${w.id}">+ 세트</button>
-      <button data-add-warmup="${w.id}" title="본 세트 앞에 가벼운 워밍업 세트를 넣어요 (볼륨·기록에서 빠져요)">+ 워밍업</button>
-      <button data-drop-add="${w.id}" title="방금 완료한 세트에 무게를 내려 이어 한 것을 붙여요">↘ 드롭</button>
+      ${cardio ? '' : `<button data-add-warmup="${w.id}" title="본 세트 앞에 가벼운 워밍업 세트를 넣어요 (볼륨·기록에서 빠져요)">+ 워밍업</button>
+      <button data-drop-add="${w.id}" title="방금 완료한 세트에 무게를 내려 이어 한 것을 붙여요">↘ 드롭</button>`}
       <button class="rest-now" data-rest-now="${w.id}" title="휴식 타이머를 지금 켜요 (세트를 완료하면 저절로 켜져요)">${ic('timer')}${restOf(w) ? mmss(restOf(w)) : '휴식'}</button>
     </div>
-    <p class="muted card-stats">${done ? `${done}/${workSets(w).length}세트 완료 · ` : ''}볼륨 ${vol.toLocaleString()} kg${
-        todayRm ? ` · 오늘 1RM ${todayRm}kg` : ''}${rest ? ` · 휴식 ${mmss(rest)}` : ''}</p>
+    <p class="muted card-stats">${[done ? `${done}/${workSets(w).length}세트 완료` : '', cardio ? cardioSummary(w) : `볼륨 ${vol.toLocaleString()} kg`,
+        todayRm ? `오늘 1RM ${todayRm}kg` : '', rest ? `휴식 ${mmss(rest)}` : ''].filter(Boolean).join(' · ')}</p>
     ${last ? `<div class="item pr">
       <span class="muted">↩ 지난번 ${fmtDate(last.date)}</span>
       <span class="muted">${setsText(last.workout)}</span>
@@ -2163,6 +2223,9 @@ const HELP = [
     <br>식단 탭 하루 목표에서 <b>목표 + 소모 − 섭취 = 남은 칼로리</b>로 알려줘요.
     <br>체중 칸엔 마지막으로 적은 체중이 들어가 있어요. 바뀌었을 때만 고치면 그 날 체중으로 기록돼요.
 `],
+  ['유산소', `러닝·사이클·로잉머신처럼 부위가 <b>유산소</b>인 운동은 세트 표가 <b>시간(분)·거리(km)</b>로 바뀌어요. 목록에 없는 운동이면 운동 폼의 부위 버튼에서 <b>유산소</b>를 누르세요.
+    인터벌은 세트를 나눠 적으면 돼요. 소모 칼로리는 적은 시간으로 계산하고, 카드·기록엔 페이스(1km에 몇 분)가 같이 나와요.
+    예전에 무게×횟수로 적어 둔 유산소 기록은 그 모양 그대로 보여요.`],
   ['끼니 세트', `늘 같이 먹는 것은 끼니째 저장해 두세요. 식단 목록의 끼니 이름 옆 <b>세트로 저장</b>(두 개 이상일 때) → 이름을 정하면,
     다음부터 식단 폼의 끼니 고르기 아래 버튼 한 번으로 그 음식들이 <b>위에서 고른 끼니</b>에 다 들어가요. 칼로리는 저장할 때 값 그대로예요.
     같은 이름으로 다시 저장하면 바뀌고, 맨 아래 <b>끼니 세트</b>에서 지울 수 있어요. 잘못 넣었으면 되돌리기.`],
@@ -2293,11 +2356,12 @@ function focusSetHtml({ w, i, s, idx, q }) {
       <span class="focus-set">${s.warmup ? '워밍업' : `${setNo(w, i)}세트`} <span class="muted">/ ${workSets(w).length}</span></span>
       <span class="focus-dots">${w.sets.map((x, k) => `<i class="${x.done ? 'on' : ''} ${k === i ? 'cur' : ''}"></i>`).join('')}</span>
     </div>
-    ${field('weight', '중량', 'kg', 'inputmode="decimal" min="0" step="0.5" placeholder="맨몸"')}
+    ${cardioMode(w) ? `${field('min', '시간', '분', 'inputmode="decimal" min="0" step="1"')}
+    ${field('km', '거리', 'km', 'inputmode="decimal" min="0" step="0.1"')}` : `${field('weight', '중량', 'kg', 'inputmode="decimal" min="0" step="0.5" placeholder="맨몸"')}
     ${isBarbell(w.name) && Number(s.weight) > 0 ? `<button class="plate-line focus-plates" data-plates="${s.weight}">${ic('plate')}${plateText(s.weight)}</button>` : ''}
     ${field('reps', '횟수', '회', 'inputmode="numeric" min="0" step="1"')}
     ${dropsOf(s).length ? `<div class="set-table focus-drops">${dropRowsHtml(w, i, s)}</div>` : ''}
-    <button class="link-btn focus-drop" data-drop-add="${w.id}:${i}">↘ 드롭 추가 (무게 내려 이어서)</button>
+    <button class="link-btn focus-drop" data-drop-add="${w.id}:${i}">↘ 드롭 추가 (무게 내려 이어서)</button>`}
     ${last ? `<p class="hint focus-hint">↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))}${
       last.workout.note ? `<br><span class="note-tag">메모</span> ${esc(last.workout.note)}` : ''}</p>` : ''}
     ${tip ? `<p class="tip focus-hint">${overloadText(tip)}</p>` : ''}
@@ -2403,8 +2467,7 @@ function setFocusValue(field, val) {
 function focusStep(field, dir) {
   const cur = focusCurrent();
   if (!cur.w) return;
-  const unit = field === 'weight' ? (Number(state.profile.weightStep) || 2.5) : 1;
-  const next = (Number(cur.s[field]) || 0) + unit * dir;
+  const next = (Number(cur.s[field]) || 0) + fieldStep(field) * dir;
   setFocusValue(field, next > 0 ? Math.round(next * 100) / 100 : (field === 'reps' ? 0 : null));
   render();
 }
@@ -2572,18 +2635,46 @@ function renderExSheet() {
   const prText = !pr ? ''
     : pr.rm ? `최고 <b>${pr.weight} kg × ${pr.reps}회</b> <span class="muted">(1RM ${pr.rm}kg)</span>`
     : `최고 <b>${pr.reps}회</b>`;
+  // 유산소: 총 시간·총 거리·가장 멀리, 그래프는 날마다 거리(거리를 안 적었으면 시간)
+  const cardio = isCardioName(name) && log.some((x) => cardioMode(x.w));
+  let cardioHtml = '';
+  if (cardio) {
+    const byDate = new Map();
+    log.filter((x) => cardioMode(x.w)).forEach(({ date, w }) => {
+      const c = cardioSum(w);
+      const cur = byDate.get(date) || { min: 0, km: 0 };
+      byDate.set(date, { min: cur.min + c.min, km: Math.round((cur.km + c.km) * 100) / 100 });
+    });
+    const days = [...byDate].sort((a, b) => a[0].localeCompare(b[0]));
+    const tot = days.reduce((a, [, v]) => ({ min: a.min + v.min, km: a.km + v.km }), { min: 0, km: 0 });
+    const far = days.reduce((b, [date, v]) => (v.km > (b?.km || 0) ? { date, km: v.km } : b), null);
+    const kmPts = days.filter(([, v]) => v.km > 0).map(([date, v]) => ({ date, value: v.km }));
+    const minPts = days.filter(([, v]) => v.min > 0).map(([date, v]) => ({ date, value: v.min }));
+    const useKm = kmPts.length >= 2 || (kmPts.length && minPts.length < 2);
+    const pts = useKm ? kmPts : minPts;
+    cardioHtml = `
+    <div class="tiles">
+      <div class="tile"><span class="muted">총 시간</span><strong>${Math.round(tot.min).toLocaleString()}<small> 분</small></strong></div>
+      <div class="tile"><span class="muted">총 거리</span><strong>${Math.round(tot.km * 10) / 10}<small> km</small></strong></div>
+      <div class="tile"><span class="muted">가장 멀리</span><strong>${far ? far.km : '-'}<small>${far ? ' km' : ''}</small></strong></div>
+    </div>
+    ${far ? `<p class="pr-line">가장 멀리 <b>${far.km}km</b> <span class="muted">${fmtDate(far.date)}</span></p>` : ''}
+    <h4>${useKm ? '거리' : '시간'} 그래프 <span class="muted">(전체 기간)</span></h4>
+    ${pts.length >= 2 ? lineChart(pts, { unit: useKm ? 'km' : '분', cls: 'l', fmt: (v) => (useKm ? v.toFixed(1) : String(Math.round(v))) })
+      : `<p class="muted">${pts.length ? '기록이 하나뿐이라 아직 선이 안 그려져요.' : '시간·거리를 적으면 그려져요.'}</p>`}`;
+  }
 
   const rows = log.slice(0, SHEET_ROWS).map(({ date, w }) => `
     <div class="log-row">
       <button class="link-btn" data-goto="${date}">${fmtDate(date)}</button>
       <span>${esc(setsText(w))}</span>
-      <span class="muted">${volumeOf(w) ? volumeOf(w).toLocaleString() + ' kg' : `${countedSets(w).length}세트`}</span>
+      <span class="muted">${volumeOf(w) ? volumeOf(w).toLocaleString() + ' kg' : cardioMode(w) && paceText(cardioSum(w).min, cardioSum(w).km) ? paceText(cardioSum(w).min, cardioSum(w).km) : `${countedSets(w).length}세트`}</span>
     </div>`).join('');
 
   $('#exSheetBody').innerHTML = `
     <p class="muted">${partOf(name)} · MET ${metOf(name)} · ${dates.length}번 함
       · 처음 ${fmtDate(first)} · 마지막 ${restText(dates[0])}</p>
-    <div class="tiles">
+    ${cardio ? cardioHtml : `<div class="tiles">
       <div class="tile"><span class="muted">총 세트</span><strong>${sets}</strong></div>
       ${vol ? `<div class="tile"><span class="muted">총 볼륨</span><strong>${Math.round(vol).toLocaleString()}<small> kg</small></strong></div>
       <div class="tile"><span class="muted">최고 1RM</span><strong>${pr?.rm || '-'}<small>${pr?.rm ? ' kg' : ''}</small></strong></div>`
@@ -2594,7 +2685,7 @@ function renderExSheet() {
     <h4>1RM 그래프 <span class="muted">(전체 기간)</span></h4>
     ${points.length >= 2
       ? lineChart(points, { unit: 'kg', cls: 'l' })
-      : `<p class="muted">${points.length ? '기록이 하나뿐이라 아직 선이 안 그려져요.' : '중량 기록이 없어요. (맨몸 운동은 그려지지 않아요)'}</p>`}
+      : `<p class="muted">${points.length ? '기록이 하나뿐이라 아직 선이 안 그려져요.' : '중량 기록이 없어요. (맨몸 운동은 그려지지 않아요)'}</p>`}`}
     ${notes.length ? `<h4>메모</h4>${notes.slice(0, SHEET_ROWS).map(({ date, w }) => `
       <div class="log-row"><button class="link-btn" data-goto="${date}">${fmtDate(date)}</button>
         <span>${esc(w.note)}</span></div>`).join('')}` : ''}
@@ -3033,8 +3124,9 @@ function calExHtml(w, date) {
     return wt ? `${wt}${kg ? 'kg' : ''}×${r}` : `${r}회`;
   };
   let first = true;
-  const chips = w.sets.filter((s) => Number(s.weight) || Number(s.reps)).map((s) => {
-    const text = [one(s, first), ...dropsOf(s).map((x) => one(x, false))].join(' ↘ ');
+  const cardio = cardioMode(w);
+  const chips = w.sets.filter((s) => (cardio ? nonNeg(s.min) || nonNeg(s.km) : Number(s.weight) || Number(s.reps))).map((s) => {
+    const text = cardio ? cardioText(s) : [one(s, first), ...dropsOf(s).map((x) => one(x, false))].join(' ↘ ');
     first = false;
     // 완료 체크를 쓰는 날, 체크 안 한 세트는 안 한 세트라 흐리게
     const skip = !s.warmup && anyDone && !counted.has(s);
@@ -3044,7 +3136,8 @@ function calExHtml(w, date) {
   const pr = pb?.date === date && lastRecord(w.name, date) ? '<span class="cal-pr" title="신기록">PR</span>' : '';
   const vol = volumeOf(w);
   const n = countedSets(w).length;
-  const sum = [n ? `${n}세트` : '', vol ? `${vol.toLocaleString()}kg` : '', !chips && Number(w.minutes) > 0 ? `${w.minutes}분` : ''].filter(Boolean).join(' · ');
+  const sum = cardio ? cardioSummary(w)
+    : [n ? `${n}세트` : '', vol ? `${vol.toLocaleString()}kg` : '', !chips && Number(w.minutes) > 0 ? `${w.minutes}분` : ''].filter(Boolean).join(' · ');
   return `<div class="cal-ex">
     <div class="cal-ex-head">
       <button type="button" class="cal-ex-name" data-ex-detail="${esc(w.name)}">${esc(w.name)}</button>${pr}
@@ -3103,7 +3196,39 @@ function defaultPerSet(n = 3, weight = null, reps = 10) {
 }
 // 운동 폼의 세트 표 한 벌 (첫 운동·슈퍼세트 칸이 같이 쓴다). a = 데이터 속성 이름들과 번호 앞머리.
 //  세트 번호 = 워밍업 전환, ↘ = 그 세트에 드롭 한 줄 (드롭세트: 한 세트에 무게·횟수 여러 개)
+// 유산소 운동 카드의 세트 표: 시간(분)·거리(km)
+function cardioTableHtml(w) {
+  return `<div class="set-table cardio">
+      <div class="set-row head"><span>세트</span><span>시간(분)</span><span>거리(km)</span><span></span></div>
+      ${w.sets.map((s, i) => `<div class="set-row ${s.done ? 'done' : ''}">
+        <button class="set-no ${s.warmup ? 'warm' : ''}" data-toggle="${w.id}:${i}" title="완료 표시">${s.warmup ? 'W' : setNo(w, i)}${s.done ? ' ✓' : ''}</button>
+        <span class="stepper">
+          <button data-step="${w.id}:${i}:min:-1" aria-label="시간 줄이기">−</button>
+          <input type="number" inputmode="decimal" min="0" step="1" value="${s.min ?? ''}" placeholder="분" data-edit="${w.id}:${i}:min" aria-label="시간(분)">
+          <button data-step="${w.id}:${i}:min:1" aria-label="시간 늘리기">+</button>
+        </span>
+        <span class="stepper">
+          <button data-step="${w.id}:${i}:km:-1" aria-label="거리 줄이기">−</button>
+          <input type="number" inputmode="decimal" min="0" step="0.1" value="${s.km ?? ''}" placeholder="km" data-edit="${w.id}:${i}:km" aria-label="거리(km)">
+          <button data-step="${w.id}:${i}:km:1" aria-label="거리 늘리기">+</button>
+        </span>
+        <button class="del" data-del-set="${w.id}:${i}" aria-label="세트 삭제">✕</button>
+      </div>`).join('')}
+    </div>`;
+}
+// 운동 폼의 유산소 표 한 벌: 시간·거리 (드롭은 없다)
+function cardioRowsHtml(rows, a) {
+  const no = (i) => rows.slice(0, i + 1).filter((x) => !x.warmup).length;
+  return rows.map((s, i) => `
+    <div class="perset-row cardio">
+      <button type="button" class="perset-no ${s.warmup ? 'warm' : ''}" data-${a.w}="${a.key}${i}" aria-pressed="${!!s.warmup}" title="누르면 워밍업 ↔ 본 세트">${s.warmup ? '워밍업' : `${no(i)}세트`}</button>
+      <label><input type="number" inputmode="decimal" min="0" step="1" placeholder="시간" value="${s.min ?? ''}" data-${a.v}="${a.key}${i}:min" aria-label="${a.label}${i + 1}세트 시간(분)"><span>분</span></label>
+      <label><input type="number" inputmode="decimal" min="0" step="0.1" placeholder="거리" value="${s.km ?? ''}" data-${a.v}="${a.key}${i}:km" aria-label="${a.label}${i + 1}세트 거리(km)"><span>km</span></label>
+      <span aria-hidden="true"></span>
+    </div>`).join('');
+}
 function setRowsHtml(rows, a) {
+  if (rows.some(isCardioSet)) return cardioRowsHtml(rows, a);
   const no = (i) => rows.slice(0, i + 1).filter((x) => !x.warmup).length;
   return rows.map((s, i) => `
     <div class="perset-row">
@@ -3136,6 +3261,10 @@ function formDropSet(row, k, field, v) {
 }
 
 function renderPerSet() {
+  // 유산소 표(시간·거리)는 "모든 세트 같게"·워밍업 자동이 뜻이 없다
+  const cardio = perSet.some(isCardioSet);
+  $('#perSetToggle').hidden = cardio;
+  $('#warmupAuto').hidden = cardio;
   $('#workoutForm').classList.toggle('uniform', formUniform);
   $('#perSetToggle').textContent = formUniform ? '세트마다 다르게 적기' : '모든 세트 같게';
   $('#perSetBox').hidden = formUniform;
@@ -3256,9 +3385,14 @@ function updateExHint() {
   }
   // 지난번 세트 모양대로 표를 채운다 (다 채웠으면 한 단위씩 올려서). 직접 만진 표는 그대로.
   if (!restTouched && document.activeElement !== $('#exRest')) $('#exRest').innerHTML = restOptions(restFor(name));
+  // 유산소면(부위 버튼으로 고른 것 포함) 표가 시간·거리로 — "모든 세트 같게"는 쓰지 않는다
+  const cardio = (partPick ?? (name ? partOf(name) : null)) === '유산소';
+  if (cardio && formUniform && !perSetTouched) formUniform = false;
   if (!perSetTouched && !formUniform) {
     perSetSpare = [];
-    perSet = last
+    perSet = cardio
+      ? (last && cardioMode(last.workout) ? last.workout.sets.map(cardioRow) : [cardioRow()])
+      : last
       ? setsLikeLast(name, 0, null, { progress: true }).map(({ done, ...x }) => x)
       : defaultPerSet(Number($('#exSets').value) || 3);
     $('#exSets').value = perSet.length;
@@ -4176,7 +4310,9 @@ $('#workoutForm').addEventListener('submit', (e) => {
   const weight = $('#exWeight').value ? nonNeg($('#exWeight').value) : null;
   const minutes = null;                 // 시간은 세트 수로 추정 (카드에서 고칠 수 있다)
   const rest = validRest(Number($('#exRest').value)) ?? restFor($('#exName').value);
-  const fromRows = (rows) => rows.map((x) => ({ ...copySet(x), weight: Number(x.weight) > 0 ? nonNeg(x.weight) : null, reps: nonNeg(x.reps) }));
+  const fromRows = (rows) => rows.map((x) => (isCardioSet(x)
+    ? { ...cardioRow({ min: Number(x.min) > 0 ? nonNeg(x.min) : null, km: Number(x.km) > 0 ? nonNeg(x.km) : null, warmup: x.warmup }), done: false }
+    : { ...copySet(x), weight: Number(x.weight) > 0 ? nonNeg(x.weight) : null, reps: nonNeg(x.reps) }));
   const main = {
     id: uid(),
     name: $('#exName').value.trim(),
@@ -4412,8 +4548,7 @@ document.addEventListener('click', (e) => {
     const [id, i, field, dir] = ds.step.split(':');
     const set = findWorkout(id)?.sets[i];
     if (!set) return;
-    const unit = field === 'weight' ? (Number(state.profile.weightStep) || 2.5) : 1;
-    const next = (Number(set[field]) || 0) + unit * Number(dir);
+    const next = (Number(set[field]) || 0) + fieldStep(field) * Number(dir);
     set[field] = next > 0 ? Math.round(next * 100) / 100 : (field === 'reps' ? 0 : null);
   } else if (ds.copyDay) {
     const src = state.days[ds.copyDay];
@@ -4447,6 +4582,7 @@ document.addEventListener('click', (e) => {
   } else if (ds.partPick) {
     partPick = ds.partPick;
     renderPartPick();
+    if (!perSetTouched) updateExHint();   // 유산소를 고르면 표가 시간·거리로 (그 반대도)
     return;                          // 폼에서 고른 것일 뿐, 저장은 운동을 넣을 때
   } else if (ds.setPart) {
     setCustomPart(ds.setPart, customPart(ds.setPart) === ds.part ? null : ds.part);   // 같은 걸 또 누르면 자동으로 되돌림

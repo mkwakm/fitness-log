@@ -121,6 +121,10 @@ h3 { margin: 0 0 8px; font-size: 1rem; }
 }
 .set-row.head { font-size: 0.75rem; color: var(--muted); text-align: center; padding: 0 2px; }
 .set-row input { padding: 11px 4px; text-align: center; }
+/* PC 크롬은 number 칸에 오르내림 화살표 자리를 잡아 좁은 칸의 숫자(62.5, 4.2km)가 잘린다 — ± 버튼이 있으니 숨긴다 */
+.set-row input, .perset-row input { -moz-appearance: textfield; appearance: textfield; }
+.set-row input::-webkit-outer-spin-button, .set-row input::-webkit-inner-spin-button,
+.perset-row input::-webkit-outer-spin-button, .perset-row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .set-row .del { padding: 12px 4px; font-size: 1rem; }
 .set-no {
   background: var(--card-2); font-size: 0.85rem; padding: 13px 4px; text-align: center;
@@ -612,6 +616,7 @@ body.sheet-open { overflow: hidden; }
   font-size: 1rem; font-weight: 700; border-radius: var(--r-lg);
 }
 .focus-entry[hidden] { display: none; }
+#perSetToggle[hidden], #warmupAuto[hidden] { display: none; }   /* 유산소 표엔 "모든 세트 같게"·워밍업 자동이 없다 */
 /* 오운완 카드: 운동 카드 아래 버튼, 집중 모드 마무리 버튼, 미리보기 창 */
 .share-entry { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; margin-bottom: 12px; font-weight: 700; }
 .share-entry[hidden] { display: none; }

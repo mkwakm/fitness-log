@@ -20,6 +20,7 @@ function shareCardData(date) {
   const min = session || Math.round(ws.reduce((m, w) => m + minutesOf(w), 0));
   const exercises = ws.map((w) => {
     const counted = countedSets(w);
+    if (cardioMode(w)) return { name: w.name, sets: counted.length, best: cardioSummary(w, { pace: false }), pr: false };
     // 그 날 가장 센 세트(1RM 기준). 맨몸이면 가장 많이 한 횟수
     let top = null;
     for (const s of counted) {

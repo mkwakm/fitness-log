@@ -15,7 +15,8 @@ function rpSeg(weight, reps) {
 }
 // 세트 하나: W = 워밍업, ↘ = 드롭, (안 함) = 완료 체크를 쓰는 운동에서 체크 안 한 세트
 function rpSet(s, checks) {
-  let t = rpSeg(s.weight, s.reps) + dropsOf(s).map((d) => `↘${rpSeg(d.weight, d.reps)}`).join('');
+  // 유산소는 시간·거리 ("30분 5km")
+  let t = isCardioSet(s) ? cardioText(s) : rpSeg(s.weight, s.reps) + dropsOf(s).map((d) => `↘${rpSeg(d.weight, d.reps)}`).join('');
   if (s.warmup) t = `W ${t}`;
   if (checks && !s.done) t += ' (안 함)';
   return t;
