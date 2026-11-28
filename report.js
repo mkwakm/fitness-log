@@ -18,6 +18,7 @@ function rpSet(s, checks) {
   // 유산소는 시간·거리 ("30분 5km")
   let t = isCardioSet(s) ? cardioText(s) : rpSeg(s.weight, s.reps) + dropsOf(s).map((d) => `↘${rpSeg(d.weight, d.reps)}`).join('');
   if (s.warmup) t = `W ${t}`;
+  if (rirOf(s) !== null) t += ` 여유${rirLabel(rirOf(s))}`;
   if (checks && !s.done) t += ' (안 함)';
   return t;
 }
@@ -207,7 +208,7 @@ function recordText(now = new Date()) {
   return [
     '# 운동 기록',
     `식단·운동 기록 앱이 기록을 고칠 때마다 자동으로 덮어쓰는 문서예요. 마지막 저장 ${stamp} · 오늘 ${rpDate(today)}`,
-    '표기: 무게×횟수 (kg×회). W = 워밍업(집계에서 뺌), ↘ = 드롭세트(같은 세트에서 무게를 내려 이어 함), (안 함) = 완료 체크를 안 한 세트. 볼륨 = 본 세트의 무게×횟수 합. 1RM은 Epley 추정.',
+    '표기: 무게×횟수 (kg×회). W = 워밍업(집계에서 뺌), ↘ = 드롭세트(같은 세트에서 무게를 내려 이어 함), (안 함) = 완료 체크를 안 한 세트. 여유N = 그 세트 뒤에 N개 더 할 수 있었음(3+는 3개 이상). 볼륨 = 본 세트의 무게×횟수 합. 1RM은 Epley 추정.',
     '',
     ...rpSummary(dates, workDates, today),
     '',

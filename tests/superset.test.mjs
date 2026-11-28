@@ -103,7 +103,8 @@ export default async function (t) {
   await openAllEx(page);
   await page.click('[data-toggle="d:1"]');
   t.eq(await page.locator('.drop-inline').count(), 1, '세트를 완료하면 그 세트 바로 아래에 드롭 버튼');
-  const after = await page.evaluate(() => document.querySelector('.drop-inline').previousElementSibling.querySelector('[data-toggle]')?.dataset.toggle);
+  // 사이에 "몇 개 더?"(세트 강도) 줄이 끼어 있을 수 있다
+  const after = await page.evaluate(() => { let el = document.querySelector('.drop-inline').previousElementSibling; if (el?.classList.contains('rir-pick')) el = el.previousElementSibling; return el?.querySelector('[data-toggle]')?.dataset.toggle; });
   t.eq(after, 'd:1', '버튼은 방금 완료한 2세트 바로 아래');
   await page.click('.drop-inline');
   t.eq(await page.evaluate(() => day().workouts[0].sets[1].drops), [{ weight: 12.5, reps: 10 }], '누르면 그 세트에 드롭이 붙음');

@@ -734,6 +734,25 @@ function personalBest(name) {
 // ---------- 점진적 과부하 제안 ----------
 // 지난번에 목표 횟수를 다 채웠으면 다음엔 조금 올리라고 알려준다.
 // "다 채웠다"는 완료 체크한 세트가 2개 이상이고, 그 세트들의 횟수가 모두 첫 세트 이상인 경우.
+// ---------- 세트 강도: 몇 개 더 할 수 있었나 (RIR) ----------
+// set.rir = 0·1·2·3(3은 "3개 이상"). 고르는 건 선택이다(방금 완료한 세트 아래·집중 모드 휴식 화면).
+// 과부하 제안이 이걸 본다: 한계(0)였던 세트가 있으면 무게를 그대로, 모든 세트에 셋 이상 남았으면 두 단위 올린다.
+const RIR_CHOICES = [0, 1, 2, 3];
+function rirOf(s) {
+  if (s?.rir === null || s?.rir === undefined || s?.rir === '') return null;
+  const v = Number(s.rir);
+  return Number.isInteger(v) && v >= 0 && v <= 3 ? v : null;
+}
+function rirLabel(v) {
+  return v >= 3 ? '3+' : String(v);
+}
+function rirPickHtml(w, i, s) {
+  const cur = rirOf(s);
+  return `<div class="rir-pick" role="group" aria-label="이 세트 뒤에 몇 개 더 할 수 있었나요">
+    <span>몇 개 더?</span>${RIR_CHOICES.map((v) => `<button type="button" class="${cur === v ? 'on' : ''}" data-rir="${w.id}:${i}:${v}" aria-pressed="${cur === v}">${rirLabel(v)}</button>`).join('')}
+  </div>`;
+}
+
 function overloadTip(name, before = currentDate) {
   if (isCardioName(name)) return null;      // 유산소는 무게·횟수를 올리는 운동이 아니다
   const last = lastRecord(name, before);
@@ -746,14 +765,19 @@ function overloadTip(name, before = currentDate) {
   if (!allDone) return null;
 
   const weight = Number(sets[0].weight) || 0;
+  // 세트 강도를 적었으면: 한계까지 간 세트가 있으면 그대로, 모든 세트에 셋 이상 남았으면 크게
+  const rirs = sets.map(rirOf);
+  if (rirs.includes(0)) return { kind: 'hold', from: weight, reps: target, date: last.date };
+  const easy = rirs.every((v) => v !== null && v >= 3);
   if (weight > 0) {
-    const step = Number(state.profile.weightStep) || 2.5;
+    const unit = Number(state.profile.weightStep) || 2.5;
+    const step = easy ? unit * 2 : unit;
     // 세트마다 무게가 달랐으면(피라미드 등) 첫 세트 무게만 말하면 틀린 말이 된다
     const varied = new Set(sets.map((x) => Number(x.weight) || 0)).size > 1;
-    return { kind: 'weight', from: weight, to: Math.round((weight + step) * 100) / 100, step, varied, reps: target, date: last.date };
+    return { kind: 'weight', from: weight, to: Math.round((weight + step) * 100) / 100, step, varied, ...(easy ? { easy } : {}), reps: target, date: last.date };
   }
   // 맨몸 운동은 무게 대신 횟수를 올린다
-  return { kind: 'reps', from: target, to: target + 2, date: last.date };
+  return { kind: 'reps', from: target, to: target + (easy ? 3 : 2), ...(easy ? { easy } : {}), date: last.date };
 }
 // 지난번 세트 모양 그대로 새 세트를 만든다. 세트마다 무게·횟수가 달랐으면 그대로 따라간다
 // (피라미드로 하는 사람에게 "모든 세트 같은 무게"를 채워 주면 매번 다 고쳐야 한다).
@@ -784,7 +808,14 @@ function setsVary(sets) {
   return new Set(sets.map((x) => `${Number(x.weight) || 0}×${Number(x.reps) || 0}`)).size > 1;
 }
 function overloadText(tip) {
-  if (tip.kind === 'weight' && tip.varied) return `지난번 세트를 다 채웠어요. 오늘은 세트마다 +${tip.step}kg 어때요?`;
+  if (tip.kind === 'hold') return `지난번 ${tip.from ? `${tip.from}kg × ` : ''}${tip.reps}회, 한계까지 간 세트가 있었어요. 오늘은 같은 무게로 여유를 만들어 봐요.`;
+  const easy = tip.easy ? ' 여유가 많았어요(3개 이상 남음).' : '';
+  if (tip.kind === 'weight' && tip.varied) return `지난번 세트를 다 채웠어요.${easy} 오늘은 세트마다 +${tip.step}kg 어때요?`;
+  if (easy) {
+    return tip.kind === 'weight'
+      ? `지난번 ${tip.from}kg × ${tip.reps}회를 다 채웠어요.${easy} 오늘은 ${tip.to}kg 어때요?`
+      : `지난번 ${tip.from}회를 다 채웠어요.${easy} 오늘은 ${tip.to}회 어때요?`;
+  }
   return tip.kind === 'weight'
     ? `지난번 ${tip.from}kg × ${tip.reps}회를 다 채웠어요. 오늘은 ${tip.to}kg 어때요?`
     : `지난번 ${tip.from}회를 다 채웠어요. 오늘은 ${tip.to}회 어때요?`;
@@ -1595,7 +1626,7 @@ function renderWorkouts() {
           <button data-step="${w.id}:${i}:reps:1" aria-label="횟수 늘리기">+</button>
         </span>
         <button class="del" data-del-set="${w.id}:${i}" aria-label="세트 삭제">✕</button>
-      </div>${dropRowsHtml(w, i, s)}${justDone?.s === s ? `<button class="drop-inline" data-drop-add="${w.id}:${i}">↘ 무게 내려 이어 했으면 드롭 추가</button>` : ''}`).join('')}
+      </div>${dropRowsHtml(w, i, s)}${justDone?.s === s ? `${s.warmup ? '' : rirPickHtml(w, i, s)}<button class="drop-inline" data-drop-add="${w.id}:${i}">↘ 무게 내려 이어 했으면 드롭 추가</button>` : ''}`).join('')}
     </div>
     ${plateLineHtml(w)}`}
     <div class="set-btns">
@@ -2223,6 +2254,8 @@ const HELP = [
     <br>식단 탭 하루 목표에서 <b>목표 + 소모 − 섭취 = 남은 칼로리</b>로 알려줘요.
     <br>체중 칸엔 마지막으로 적은 체중이 들어가 있어요. 바뀌었을 때만 고치면 그 날 체중으로 기록돼요.
 `],
+  ['세트 강도 (몇 개 더?)', `세트를 완료하면 그 세트 아래(집중 모드는 휴식 화면)에 <b>몇 개 더?</b> 0 · 1 · 2 · 3+ 가 떠요. 그 세트 뒤에 몇 개 더 할 수 있었는지 누르면 돼요(안 눌러도 괜찮아요).
+    다음번 제안이 이걸 봐요: 한계(0)까지 간 세트가 있었으면 <b>같은 무게로 한 번 더</b>, 모든 세트에 3개 이상 남았으면 <b>두 단위</b> 올리자고 해요. 같은 걸 다시 누르면 지워져요.`],
   ['유산소', `러닝·사이클·로잉머신처럼 부위가 <b>유산소</b>인 운동은 세트 표가 <b>시간(분)·거리(km)</b>로 바뀌어요. 목록에 없는 운동이면 운동 폼의 부위 버튼에서 <b>유산소</b>를 누르세요.
     인터벌은 세트를 나눠 적으면 돼요. 소모 칼로리는 적은 시간으로 계산하고, 카드·기록엔 페이스(1km에 몇 분)가 같이 나와요.
     예전에 무게×횟수로 적어 둔 유산소 기록은 그 모양 그대로 보여요.`],
@@ -2391,10 +2424,11 @@ function focusRestHtml({ w, i, s }) {
         <button data-focus-rest="30">+30초</button>
         <button class="primary" data-focus-rest="skip">바로 시작</button>
       </div>
-      ${prev ? `${dropsOf(prev.s).length ? `<div class="set-table focus-drops">${dropRowsHtml(prev.w, prev.i, prev.s)}</div>` : ''}
+      ${prev && !cardioMode(prev.w) ? `${prev.s.warmup ? '' : rirPickHtml(prev.w, prev.i, prev.s)}
+      ${dropsOf(prev.s).length ? `<div class="set-table focus-drops">${dropRowsHtml(prev.w, prev.i, prev.s)}</div>` : ''}
       <button class="link-btn focus-drop" data-drop-add="last">↘ 방금 세트에 드롭 추가</button>` : ''}
       <p class="focus-next">다음 · <b>${esc(w.name)}</b> ${i + 1}세트<br>
-        <span class="muted">${Number(s.weight) > 0 ? `${s.weight}kg × ` : ''}${s.reps ?? 0}회</span></p>
+        <span class="muted">${cardioMode(w) ? cardioText(s) : `${Number(s.weight) > 0 ? `${s.weight}kg × ` : ''}${s.reps ?? 0}회`}</span></p>
     </div>`;
 }
 
@@ -4687,6 +4721,12 @@ document.addEventListener('click', (e) => {
   } else if (ds.ssLink) {
     const [a, b] = ds.ssLink.split(':');
     ssToggle(a, b);
+  } else if (ds.rir) {
+    const [id, i, v] = ds.rir.split(':');
+    const set = findWorkout(id)?.sets[i];
+    if (!set) return;
+    if (rirOf(set) === Number(v)) delete set.rir;   // 같은 걸 또 누르면 지운다
+    else set.rir = Number(v);
   } else if (ds.dropAdd) {
     let w, set;
     if (ds.dropAdd === 'last') {

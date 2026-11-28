@@ -743,6 +743,12 @@ body.sheet-open { overflow: hidden; }
 }
 .ss-link.on { margin: 0; background: var(--card); border-left: 3px solid var(--accent); border-right: 1px solid var(--line); }
 .ss-link.on button { border: none; color: var(--accent); }
+/* 세트 강도: 방금 완료한 세트 아래·집중 모드 휴식 화면의 "몇 개 더? 0 1 2 3+" */
+.rir-pick { display: flex; align-items: center; gap: 4px; margin: 2px 0 4px; }
+.rir-pick span { flex: 1; color: var(--muted); font-size: 0.82rem; }
+.rir-pick button { flex: none; min-width: 44px; min-height: 40px; padding: 6px 8px; font-size: 0.9rem; font-weight: 600; }
+.rir-pick button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.focus-restbox .rir-pick { width: 100%; max-width: 360px; margin: 10px auto 0; }
 .drop-inline {
   justify-self: start; min-height: 40px; padding: 0 12px; margin: -2px 0 2px 48px; border-radius: var(--r);
   font-size: 0.8rem; color: var(--accent); background: var(--accent-soft); border: 1px dashed var(--accent);
