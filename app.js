@@ -1581,6 +1581,7 @@ function renderWorkouts() {
     const isNewPr = pr && pr.date === currentDate;   // 보고 있는 날에 세운 기록
     const last = lastRecord(w.name);
     const tip = overloadTip(w.name);
+    const stall = plateauFor(w.name, tip);
     const rest = avgRest(w);
     const todayRm = Math.max(0, ...countedSets(w).map((x) => oneRM(Number(x.weight) || 0, Number(x.reps) || 0)));
     // 접은 카드엔 이름과 세트 수만 (사용자: "주저리주저리 말고 종목·세트만, 누르면 열리게").
@@ -1642,6 +1643,7 @@ function renderWorkouts() {
       <span class="muted">${setsText(last.workout)}</span>
     </div>${last.workout.note ? `<div class="item pr"><span class="muted"><span class="note-tag">메모</span> ${esc(last.workout.note)}</span></div>` : ''}` : ''}
     ${tip ? `<div class="item pr"><span class="tip">${overloadText(tip)}</span></div>` : ''}
+    ${stall ? `<div class="item pr"><span class="tip stall">${plateauText(stall)}</span></div>` : ''}
     ${prText ? `<div class="item pr">
       <span>${prText}</span>
       <span class="${isNewPr ? 'new-pr' : 'muted'}">${isNewPr ? '신기록' : pr.date}</span>
@@ -1853,6 +1855,29 @@ async function fillBodyPhotos() {
 
 // 그 운동을 한 날마다 그날의 최고 1RM.
 // 그냥 최고 중량으로 그리면 "같은 무게로 횟수를 늘린 날"이 제자리처럼 보인다.
+// ---------- 정체 감지 ----------
+// 최근 세 번(그 날의 최고 1RM)이 그 전 최고를 못 넘었고, 그게 열흘 넘게 이어졌으면 정체로 본다.
+// 한 주 안에 몰아서 한 세 번은 정체가 아니다(회복이 덜 됐을 뿐). 유산소·맨몸(1RM이 없다)은 보지 않는다.
+const PLATEAU_RUNS = 3;
+const PLATEAU_MIN_DAYS = 10;
+function plateauTip(name, before = currentDate) {
+  if (!name || isCardioName(name)) return null;
+  const hist = liftHistory(name).filter((p) => p.date < before);
+  if (hist.length < PLATEAU_RUNS + 1) return null;
+  const recent = hist.slice(-PLATEAU_RUNS);
+  const best = Math.max(...hist.slice(0, -PLATEAU_RUNS).map((p) => p.value));
+  if (Math.max(...recent.map((p) => p.value)) > best) return null;
+  if (daysBetween(recent[0].date, recent.at(-1).date) < PLATEAU_MIN_DAYS) return null;
+  return { best, runs: PLATEAU_RUNS, since: recent[0].date, date: recent.at(-1).date };
+}
+function plateauText(p) {
+  return `${p.runs}번 연속 1RM이 제자리예요(최고 ${p.best}kg, ${fmtDate(p.since)}부터). 한 주는 가볍게(무게 −10%) 하거나 비슷한 다른 운동으로 바꿔 보세요.`;
+}
+// 무게·횟수를 올리라는 제안이 있으면 그게 먼저다(올릴 수 있으면 정체가 아니다). 없거나 "유지"일 때만 정체를 말한다.
+function plateauFor(name, tip, before = currentDate) {
+  return !tip || tip.kind === 'hold' ? plateauTip(name, before) : null;
+}
+
 function liftHistory(name) {
   const key = metKey(name);
   return Object.keys(state.days).sort().map((date) => {
@@ -2266,6 +2291,8 @@ const HELP = [
   ['몸 변화', `三 메뉴 → <b>몸 변화</b>에 체중·체지방률·골격근량·허리 둘레를 날짜별로 적어요(인바디 결과를 옮겨 적으면 돼요). 칸이 비어 있으면 지난 값이 흐리게 보여요.
     체중만으론 근육이 늘고 지방이 빠지는 변화가 안 보여서 지표마다 그래프를 따로 봐요. <b>눈바디</b>는 같은 자세로 찍은 사진을 날짜별로 모아 전·후 둘을 나란히 견줘요.
     사진은 이 기기에만 있고 평소 동기화엔 안 들어가요(<b>사진까지 내보내기</b>로 옮겨요).`],
+  ['정체 알림', `같은 운동의 1RM이 <b>3번 연속</b> 그 전 최고를 못 넘고 열흘 넘게 이어지면, 운동 폼·카드에 <b>한 주 가볍게(무게 −10%)</b> 하거나 비슷한 다른 운동으로 바꿔 보라고 알려요.
+    무게를 올리라는 제안이 뜰 때는 안 뜨고(올릴 수 있으면 정체가 아니니까), 한 주 안에 몰아서 한 건 정체로 안 봐요.`],
   ['처음 설정', `처음 열면 목표 → 내 정보 → 운동 방식을 물어요. 초보 프로그램(전신·상하체·3분할·밀기/당기기/하체)을 고르면 분할과 쉬는 요일, 날마다의 운동 목록이 들어가서
     운동 탭의 <b>오늘은 ○○ 차례</b>에서 <b>루틴으로 시작</b>을 누르면 돼요. 무게는 비어 있고, 다음번부터 지난 기록을 따라가요. 이 도움말 맨 아래에서 다시 할 수 있어요.`],
   ['오운완 카드', `운동 카드 아래(완료한 세트가 있을 때)·집중 모드 마무리 화면·기록 탭 달력의 그 날 보기에서 <b>오운완 카드</b>를 누르면 그 날 운동이 이미지 한 장으로 나와요.
@@ -2401,6 +2428,7 @@ function focusSetHtml({ w, i, s, idx, q }) {
     ${last ? `<p class="hint focus-hint">↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))}${
       last.workout.note ? `<br><span class="note-tag">메모</span> ${esc(last.workout.note)}` : ''}</p>` : ''}
     ${tip ? `<p class="tip focus-hint">${overloadText(tip)}</p>` : ''}
+    ${i === 0 && !s.done && plateauFor(w.name, tip) ? `<p class="tip stall focus-hint">${plateauText(plateauFor(w.name, tip))}</p>` : ''}
     <button class="focus-main ${s.done ? '' : 'primary'}" data-focus-done>${s.done ? '↺ 완료 취소' : '✓ 세트 완료'}</button>
     <div class="focus-nav">
       <button data-focus-move="-1" ${idx === 0 ? 'disabled' : ''}>‹ 이전</button>
@@ -3413,7 +3441,8 @@ function updateExHint() {
   $('#exHint').innerHTML = same + (last
     ? `↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))}` +
       (last.workout.note ? `<br><span class="note-tag">메모</span> ${esc(last.workout.note)}` : '') +
-      (tip ? `<br><span class="tip">${overloadText(tip)}</span>` : '')
+      (tip ? `<br><span class="tip">${overloadText(tip)}</span>` : '') +
+      (plateauFor(name, tip) ? `<br><span class="tip stall">${plateauText(plateauFor(name, tip))}</span>` : '')
     : (name ? '처음 하는 운동이에요.' : ''));
   const was = lastPartners(name).filter((n) => !partners.some((p) => metKey(p.name) === metKey(n)));
   if (was.length) {

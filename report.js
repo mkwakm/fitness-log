@@ -127,6 +127,11 @@ function rpSummary(dates, workDates, today) {
     const e = bodyEntries(m.key);
     if (e.length) out.push(`- ${m.label}: ${e.at(-1).value}${m.unit} (${fmtDate(e.at(-1).date)} 기록${e.length > 1 ? `, 처음 ${e[0].value}${m.unit} ${fmtDate(e[0].date)}` : ''})`);
   }
+  // 정체: 최근 석 달에 한 운동 중 1RM이 3번 연속 제자리인 것 (Claude가 디로드·종목 변경을 권하게)
+  const recentNames = [...new Map(dates.filter((d) => d >= shiftDate(today, -90))
+    .flatMap((d) => state.days[d].workouts.map((w) => [metKey(w.name), w.name]))).values()];
+  const stalls = recentNames.map((n) => [n, plateauTip(n, shiftDate(today, 1))]).filter(([, p]) => p);
+  if (stalls.length) out.push(`- 정체 (1RM ${PLATEAU_RUNS}번 연속 제자리): ${stalls.map(([n, p]) => `${n} (최고 ${p.best}kg, ${fmtDate(p.since)}부터)`).join(' · ')}`);
   const split = splitCfg();
   if (split) {
     const days = split.days.filter(Boolean);
