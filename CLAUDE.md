@@ -156,6 +156,11 @@
   - 운동이 있으면 한 줄("📅 오늘: ○○ [바꾸기]")로 접는다(카드가 주인공). 분할을 안 적은 운동 날이면 칩으로 적게 한다 — 안 적으면 다음 차례가 틀린다. 쉬는 요일은 "😴 쉬는 날 / 다음은 ○○" + "그래도 운동할래요"(`restAnyway`, 이 기기 화면 상태).
   - 분할을 정하면 계획 카드의 루틴 고르기는 숨긴다(같은 일을 두 번 묻지 않게). 이름이 겹치면 "가슴 2"로 번호를 붙인다(순서를 따라가야 하니까). 기록 탭 달력의 그 날 보기·검색(`dayText`)·"불러오기"에도 분할 이름이 따라간다.
   - 주간 띠 칸 클래스는 `.split-day`. **`.sw`는 그래프 범례 색 칸이라 겹치면 띠가 10px짜리 알약으로 깨진다**(실제로 났다).
+- **첫 실행 안내 + 초보 프로그램**(`#onboardSheet`, `layers`의 `'onboard'`, `needsOnboarding`·`openOnboard`·`renderOnboard`·`applyProgram`·`STARTER_PROGRAMS`, 2026-11-28, 추천 6번 — 다른 사람도 쓰게 하려면 빈 화면에서 시작하면 막막하다): **기록도 분할도 루틴도 없는 빈 앱**에서만 한 번(`fitness-log-ui`의 `onboarded`, 건너뛰어도 다시 안 묻는다). 목표(→ `profile.goalMode`) → 내 정보(선택, → `profile.body`·그 날 체중) → 운동 방식.
+  - 프로그램 넷(전신 A/B 주 3회 · 상체/하체 주 4회 · 3분할 · 밀기/당기기/하체): 고르면 `profile.split`(쉬는 요일 포함) + 날마다 같은 이름의 루틴(`profile.routines[분할 이름]`, 세트·횟수만 — 무게 없음). **같은 이름의 내 루틴은 덮어쓰지 않는다.** 운동 이름은 모두 `EX_INFO`에 있어야 한다(테스트가 본다 — 없으면 부위·MET이 틀린다).
+  - 분할 카드: 그 분할을 아직 안 해 봤어도 같은 이름 루틴이 있으면 그 목록과 **"○○ 루틴으로 시작"**(`startFromRoutine` → `day.split`·`day.plan`·`pushRoutine`). 지난번 기록이 있으면 그게 먼저(`startFromLast`). `loadRoutineByName`도 `pushRoutine`을 쓴다.
+  - 도움말 맨 아래 "처음 설정 다시 하기": 도움말이 쓰던 history 칸을 안내 창이 **이어 쓴다**(`menuTo`와 같은 이유 — 닫으며 back()을 부르고 바로 열면 back이 늦게 돌아 새 칸을 지울 수 있다).
+  - **테스트는 기본으로 안내를 본 것으로 연다**(`lib.mjs`의 `t.open`이 init 스크립트로 `onboarded`를 심는다). 안내를 시험할 땐 `t.open({ onboarding: true })`.
 - 오늘의 계획(`day.plan`): 루틴 이름만 그 날짜에 적어두고, 남은 것은 그때그때 기록과 견줘 계산한다(`planItems`). 계획을 복사해 두면 나중에 루틴을 고쳐도 옛날 계획이 남으므로 **이름만 저장할 것**. 루틴을 통째로 불러오면 그게 곧 그 날의 계획이 된다.
 - 루틴(`profile.routines`): 오늘 운동을 이름 붙여 저장하고 한 번에 불러온다. **중량은 저장하지 않는다** — 불러올 때 그 운동의 최근 기록에서 가져온다(석 달 전 무게가 따라오면 안 되므로). 이름은 그날 많이 한 부위로 제안한다(`suggestRoutineName`).
 - 입력 편의: 지난 기록 표시(`lastRecord`), 지난 운동·식단 통째로 불러오기는 **기록 탭 달력에서만**(`data-copy-day`·`data-copy-meals` — 운동·식단 탭의 "그대로 불러오기" 버튼은 사용자가 지워 달라고 했다), 세트별 중량·횟수 ± 버튼, 세트 완료 시 휴식 타이머(WebAudio 알림음), 날짜별 메모
@@ -248,6 +253,7 @@
 - **기능을 고치거나 더하면 해당 `*.test.mjs`에 판정(`t.ok`/`t.eq`)을 더하고, 커밋 전에 전체를 돌릴 것.** 값만 출력하고 눈으로 보는 테스트는 만들지 말 것 — 다음 세션이 판단할 수 없다.
 - 카드가 접혀 있으므로 **세트 표·메모·지난 기록을 건드리는 테스트는 `openEx(page, i)`/`openAllEx(page)`로 먼저 펼친다**(`lib.mjs`). 상태를 직접 심거나 루틴으로 불러온 운동은 접혀 있다.
 - 동기화·백업·체중·1RM은 三 메뉴 창 안이라 **버튼을 누르는 테스트는 `openData(page)`/`openLift(page)`/`openWeight(page)`로 먼저 연다**(`lib.mjs`, 이미 열려 있으면 그대로). 숨은 `#importFile`에 `setInputFiles`, `textContent` 읽기는 안 열어도 된다.
+- 첫 실행 안내는 `t.open()`이 본 것으로 처리해 둔다(안 그러면 모든 테스트가 안내 창에 막힌다). 안내를 시험하려면 `t.open({ onboarding: true })`.
 - 앱이 **운동 탭으로 열리므로** 식단 폼을 쓰는 테스트는 `tab(page, 'meals')`를 먼저 부른다. `page.reload()` 뒤에도 다시 불러야 한다.
 - 파일마다 `export default async function (t)`. `t.open()`은 새 컨텍스트(빈 localStorage)라 기기 두 대는 두 번 열면 된다. 서비스워커 테스트는 `serve()`로 띄우고, 새 버전 배포는 `overrides`로 흉내 낸다(저장소 파일을 건드리지 않는다).
 - 외부 API는 가짜로 돌린다: Gist는 `page.route`, 파일 저장은 `showSaveFilePicker`·IndexedDB 흉내, Wake Lock·공유는 `navigator`에 심는다. 사진 인식은 `window.FAKE_VISION`(사진 색으로 숫자를 만드는 가짜 엔진)과 `window.VISION_HEAD_URL`(data: URL 분류기)을 init 스크립트로 심는다 — 50MB 모델을 받지 않는다.

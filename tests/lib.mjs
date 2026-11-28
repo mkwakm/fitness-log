@@ -53,7 +53,8 @@ export function makeT(browser, name) {
     },
     // 새 컨텍스트(= 빈 localStorage)에서 앱을 연다. 기기 두 대를 흉내 낼 땐 두 번 부르면 된다.
     // clock: { time } 이면 그 시각에서 시작하는 가짜 시계 (page.clock.fastForward로 시간을 넘긴다)
-    async open({ url = APP, viewport = { width: 375, height: 812 }, init, context = {}, dialog, clock } = {}) {
+    // onboarding: true면 첫 실행 안내를 띄운다 (기본은 이미 본 것으로 — 안 그러면 모든 테스트가 안내 창에 막힌다)
+    async open({ url = APP, viewport = { width: 375, height: 812 }, init, context = {}, dialog, clock, onboarding = false } = {}) {
       const ctx = await browser.newContext({ viewport, ...context });
       const page = await ctx.newPage();
       if (clock) await page.clock.install(clock);
@@ -66,6 +67,14 @@ export function makeT(browser, name) {
         if (!text.startsWith('Failed to load resource')) page.errors.push(text);
       });
       page.on('dialog', (d) => (dialog ? dialog(d) : d.accept()));
+      if (!onboarding) {
+        await page.addInitScript(() => {
+          try {
+            const u = JSON.parse(localStorage.getItem('fitness-log-ui') || '{}');
+            if (!u.onboarded) localStorage.setItem('fitness-log-ui', JSON.stringify({ ...u, onboarded: 1 }));
+          } catch { /* 저장 공간이 막힌 테스트 */ }
+        });
+      }
       if (init) await page.addInitScript(init.fn ?? init, init.arg);
       await page.goto(url);
       await page.waitForSelector('#mealList', { state: 'attached' });

@@ -1934,6 +1934,7 @@ window.addEventListener('popstate', () => {
   else if (top === 'weight' || top === 'lift') closeChartSheet(top, true);
   else if (top === 'data') closeData(true);
   else if (top === 'share') closeShare(true);
+  else if (top === 'onboard') closeOnboard(true);
   else if (top === 'pick') closePicker(true);
   else if (top === 'plate') closePlates(true);
   else if (top === 'move') closeMove(true);
@@ -2265,6 +2266,8 @@ const HELP = [
   ['몸 변화', `三 메뉴 → <b>몸 변화</b>에 체중·체지방률·골격근량·허리 둘레를 날짜별로 적어요(인바디 결과를 옮겨 적으면 돼요). 칸이 비어 있으면 지난 값이 흐리게 보여요.
     체중만으론 근육이 늘고 지방이 빠지는 변화가 안 보여서 지표마다 그래프를 따로 봐요. <b>눈바디</b>는 같은 자세로 찍은 사진을 날짜별로 모아 전·후 둘을 나란히 견줘요.
     사진은 이 기기에만 있고 평소 동기화엔 안 들어가요(<b>사진까지 내보내기</b>로 옮겨요).`],
+  ['처음 설정', `처음 열면 목표 → 내 정보 → 운동 방식을 물어요. 초보 프로그램(전신·상하체·3분할·밀기/당기기/하체)을 고르면 분할과 쉬는 요일, 날마다의 운동 목록이 들어가서
+    운동 탭의 <b>오늘은 ○○ 차례</b>에서 <b>루틴으로 시작</b>을 누르면 돼요. 무게는 비어 있고, 다음번부터 지난 기록을 따라가요. 이 도움말 맨 아래에서 다시 할 수 있어요.`],
   ['오운완 카드', `운동 카드 아래(완료한 세트가 있을 때)·집중 모드 마무리 화면·기록 탭 달력의 그 날 보기에서 <b>오운완 카드</b>를 누르면 그 날 운동이 이미지 한 장으로 나와요.
     시간·볼륨·세트·소모와 운동마다 가장 센 세트, 신기록(PR)이 들어가요. <b>공유</b>로 인스타 스토리·카톡에 바로 올리거나 <b>이미지 저장</b>으로 사진첩에 저장하세요.`],
   ['기록·통계', `달력에서 날짜를 누르면 그 날 운동이 아래에 펼쳐져요. 달력 위 돋보기로 운동·음식·메모를 검색할 수 있어요.
@@ -2287,7 +2290,7 @@ function openHelp() {
   $('#helpBody').innerHTML = HELP.map(([title, body], i) => `<details class="help" ${i === 0 ? 'open' : ''}>
     <summary>${title}</summary>
     <p class="hint">${body}</p>
-  </details>`).join('');
+  </details>`).join('') + '<button type="button" class="wide-btn help-onboard" data-onboard-open>처음 설정 다시 하기 (목표 · 운동 방식)</button>';
   $('#helpSheet').hidden = false;
   layerOpened('help');
 }
@@ -3483,16 +3486,7 @@ function loadRoutineByName(key) {
   const items = state.profile.routines?.[key];
   if (!items || !confirm(`'${key}' 루틴 ${items.length}종을 불러올까요?\n중량은 그 운동의 최근 기록으로 채워요.`)) return;
   day().plan = key;                                    // 불러온 루틴이 곧 오늘의 계획
-  const ss = ssRemap();
-  items.forEach((it) => {
-    day().workouts.push({
-      id: uid(),
-      name: it.name,
-      minutes: it.minutes,
-      ...(it.ss ? { ss: ss(String(it.ss)) } : {}),
-      sets: setsLikeLast(it.name, it.sets, it.reps),   // 무게는 최근 기록에서 세트마다
-    });
-  });
+  pushRoutine(items);                                  // 무게는 최근 기록에서 세트마다
   save();
   render();
 }
@@ -3607,6 +3601,108 @@ function startFromLast(label) {
   }
 }
 
+// 루틴을 오늘 운동으로 (분할 카드의 "○○ 루틴으로 시작" · 첫 실행에서 고른 초보 프로그램)
+function pushRoutine(items) {
+  const ss = ssRemap();
+  items.forEach((it) => day().workouts.push({
+    id: uid(), name: it.name, minutes: it.minutes ?? null,
+    ...(it.ss ? { ss: ss(String(it.ss)) } : {}),
+    sets: setsLikeLast(it.name, it.sets, it.reps),   // 무게는 최근 기록에서 (처음이면 빈칸)
+  }));
+}
+function startFromRoutine(label) {
+  const items = state.profile.routines?.[label];
+  if (!items?.length) return false;
+  day().split = label;
+  day().plan = label;            // 루틴이 곧 오늘의 계획 (했음/남음이 보인다)
+  pushRoutine(items);
+  return true;
+}
+
+// ---------- 첫 실행 안내 + 초보 프로그램 ----------
+// 빈 앱에서 한 번: 목표 → 내 정보(선택) → 운동 방식. 프로그램을 고르면 분할(쉬는 요일 포함)과 날마다의 루틴이 들어가서
+// 첫날부터 "오늘은 ○○ 차례"에 운동 목록이 뜬다. 무게는 비워 두고(처음이라 모른다), 다음번부터 지난 기록을 따른다.
+const STARTER_PROGRAMS = [
+  { key: 'full', name: '전신 2가지 번갈아', week: '주 3회 · 월·수·금', rest: [0, 2, 4, 6], days: {
+    '전신 A': [['스쿼트', 3, 8], ['벤치프레스', 3, 8], ['바벨로우', 3, 10], ['사이드레터럴레이즈', 3, 12], ['크런치', 3, 15]],
+    '전신 B': [['루마니안데드리프트', 3, 8], ['오버헤드프레스', 3, 8], ['랫풀다운', 3, 10], ['레그프레스', 3, 12], ['케이블푸시다운', 3, 12]],
+  } },
+  { key: 'ul', name: '상체·하체', week: '주 4회 · 월·화·목·금', rest: [0, 3, 6], days: {
+    '상체': [['벤치프레스', 4, 8], ['바벨로우', 4, 8], ['오버헤드프레스', 3, 10], ['랫풀다운', 3, 10], ['바벨컬', 3, 12], ['케이블푸시다운', 3, 12]],
+    '하체': [['스쿼트', 4, 8], ['루마니안데드리프트', 3, 10], ['레그프레스', 3, 12], ['레그컬', 3, 12], ['카프레이즈', 3, 15], ['크런치', 3, 15]],
+  } },
+  { key: 'split3', name: '3분할', week: '주 5~6회 · 일요일 휴식', rest: [0], days: {
+    '가슴·삼두': [['벤치프레스', 4, 8], ['인클라인덤벨프레스', 3, 10], ['케이블크로스오버', 3, 12], ['딥스', 3, 10], ['케이블푸시다운', 3, 12]],
+    '등·이두': [['랫풀다운', 4, 10], ['바벨로우', 4, 8], ['시티드케이블로우', 3, 12], ['바벨컬', 3, 10], ['해머컬', 3, 12]],
+    '하체·어깨': [['스쿼트', 4, 8], ['레그프레스', 3, 12], ['레그컬', 3, 12], ['오버헤드프레스', 3, 8], ['사이드레터럴레이즈', 4, 12]],
+  } },
+  { key: 'ppl', name: '밀기·당기기·하체', week: '주 5~6회 · 일요일 휴식', rest: [0], days: {
+    '밀기': [['벤치프레스', 4, 8], ['오버헤드프레스', 3, 8], ['인클라인덤벨프레스', 3, 10], ['사이드레터럴레이즈', 3, 12], ['케이블푸시다운', 3, 12]],
+    '당기기': [['데드리프트', 3, 5], ['풀업', 3, 8], ['바벨로우', 3, 10], ['페이스풀', 3, 15], ['바벨컬', 3, 12]],
+    '하체': [['스쿼트', 4, 8], ['루마니안데드리프트', 3, 10], ['레그프레스', 3, 12], ['레그익스텐션', 3, 12], ['카프레이즈', 3, 15]],
+  } },
+];
+function applyProgram(key) {
+  const p = STARTER_PROGRAMS.find((x) => x.key === key);
+  if (!p) return false;
+  state.profile.split = { days: Object.keys(p.days), rest: [...p.rest] };
+  const routines = (state.profile.routines ??= {});
+  for (const [label, items] of Object.entries(p.days)) {
+    if (!routines[label]) routines[label] = items.map(([name, sets, reps]) => ({ name, sets, reps, minutes: null }));   // 같은 이름의 내 루틴은 그대로
+  }
+  return true;
+}
+let onboardStep = 0;
+function needsOnboarding() {
+  return !readUi().onboarded && !recordedDays() && !splitCfg() && !Object.keys(state.profile.routines || {}).length;
+}
+function openOnboard(step = 0) {
+  onboardStep = step;
+  renderOnboard();
+  if (!$('#onboardSheet').hidden) return;
+  $('#onboardSheet').hidden = false;
+  layerOpened('onboard');
+}
+function closeOnboard(fromPop = false) {
+  if ($('#onboardSheet').hidden) return;
+  saveUi({ onboarded: 1 });       // 건너뛰어도 다시 묻지 않는다 (도움말에서 다시 열 수 있다)
+  $('#onboardSheet').hidden = true;
+  layerClosed('onboard', fromPop);
+}
+function renderOnboard() {
+  $('#onboardStep').textContent = `${onboardStep + 1} / 3`;
+  const goal = state.profile.goalMode;
+  const b = state.profile.body || {};
+  const w = Number(day().weight) || '';
+  const body = $('#onboardBody');
+  if (onboardStep === 0) {
+    body.innerHTML = `<h3 class="ob-q">무엇이 목표예요?</h3>
+      <div class="ob-choices">${[['cut', '다이어트', '체지방 줄이기'], ['keep', '유지', '지금 몸 유지 · 건강'], ['bulk', '벌크업', '근육 · 체중 늘리기']].map(([k, t, d]) =>
+        `<button type="button" class="ob-choice ${goal === k ? 'on' : ''}" data-ob-goal="${k}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+      <button type="button" class="link-btn ob-skip" data-ob-step="1">건너뛰기</button>`;
+  } else if (onboardStep === 1) {
+    body.innerHTML = `<h3 class="ob-q">내 정보 <span class="muted">(선택)</span></h3>
+      <div class="seg ob-sex">${[['m', '남'], ['f', '여']].map(([k, t]) => `<button type="button" class="${b.sex === k ? 'on' : ''}" data-ob-sex="${k}">${t}</button>`).join('')}</div>
+      <div class="ob-grid">
+        <label>나이<span><input type="number" inputmode="numeric" min="10" max="100" id="obAge" value="${b.age ?? ''}"><em>세</em></span></label>
+        <label>키<span><input type="number" inputmode="decimal" min="100" max="230" id="obHeight" value="${b.height ?? ''}"><em>cm</em></span></label>
+        <label>체중<span><input type="number" inputmode="decimal" min="20" max="300" step="0.1" id="obWeight" value="${w}"><em>kg</em></span></label>
+      </div>
+      <button type="button" class="primary ob-next" data-ob-info>다음</button>`;
+  } else {
+    body.innerHTML = `<h3 class="ob-q">어떻게 운동할까요?</h3>
+      <div class="ob-programs">${STARTER_PROGRAMS.map((p) => `<button type="button" class="ob-program" data-ob-program="${p.key}">
+        <b>${p.name}</b><span class="muted">${p.week}</span><small>${Object.keys(p.days).join(' → ')}</small></button>`).join('')}</div>
+      <button type="button" class="link-btn ob-skip" data-ob-done>내 방식대로 할게요</button>`;
+  }
+}
+function finishOnboard() {
+  save();
+  closeOnboard();
+  showTab('workouts');
+  render();
+}
+
 function renderSplit() {
   const card = $('#splitCard');
   const cfg = splitCfg();
@@ -3653,15 +3749,20 @@ function renderSplit() {
     return;
   }
   const last = lastSessionOf(label);
+  // 그 분할을 아직 안 해 봤어도 같은 이름의 루틴(초보 프로그램 등)이 있으면 그 목록을 보여 준다
+  const routine = !last ? state.profile.routines?.[label] : null;
   card.innerHTML = `<div class="card-head"><h3>오늘은 <span class="accent">${esc(label)}</span> 차례</h3>
       <span class="muted">${cfg.days.length}분할 ${k + 1}일차</span></div>
     ${week}${chips}
     ${last ? `<p class="split-last">↩ 지난번 ${esc(label)} <span class="muted">${fmtDate(last.date)} · ${last.workouts.length}종</span></p>
       <ul class="split-list">${last.workouts.slice(0, 10).map((w) => `<li><b>${esc(w.name)}</b> <span class="muted">${esc(setsText(w))}</span></li>`).join('')}</ul>`
+      : routine?.length ? `<p class="split-last">${esc(label)} 루틴 <span class="muted">${routine.length}종</span></p>
+      <ul class="split-list">${routine.slice(0, 10).map((it) => `<li><b>${esc(it.name)}</b> <span class="muted">${it.sets}세트 × ${Array.isArray(it.reps) ? it.reps.join('/') : it.reps}회</span></li>`).join('')}</ul>`
       : `<p class="hint">아직 ${esc(label)} 기록이 없어요. 오늘 하는 운동이 다음번 ${esc(label)}의 기준이 돼요.</p>`}
     <div class="split-actions">
-      ${last ? `<button type="button" class="primary" data-split-start="${esc(label)}">지난번 ${esc(label)}대로 시작</button>` : ''}
-      <button type="button" data-split-own="${esc(label)}">${last ? '직접 넣을게요' : `${esc(label)}로 시작`}</button>
+      ${last ? `<button type="button" class="primary" data-split-start="${esc(label)}">지난번 ${esc(label)}대로 시작</button>`
+        : routine?.length ? `<button type="button" class="primary" data-split-routine="${esc(label)}">${esc(label)} 루틴으로 시작</button>` : ''}
+      <button type="button" data-split-own="${esc(label)}">${last || routine?.length ? '직접 넣을게요' : `${esc(label)}로 시작`}</button>
       <button type="button" class="link-btn" data-split-setup>분할 설정</button>
     </div>`;
 }
@@ -4443,6 +4544,7 @@ document.addEventListener('keydown', (e) => {
   else if (layers.at(-1) === 'weight' || layers.at(-1) === 'lift') closeChartSheet(layers.at(-1));
   else if (layers.at(-1) === 'data') closeData();
   else if (layers.at(-1) === 'share') closeShare();
+  else if (layers.at(-1) === 'onboard') closeOnboard();
   else if (layers.at(-1) === 'pick') closePicker();
   else if (layers.at(-1) === 'plate') closePlates();
   else if (layers.at(-1) === 'move') closeMove();
@@ -4550,6 +4652,47 @@ $('#warmupAuto').addEventListener('click', () => {
 });
 $('#pickClose').addEventListener('click', () => closePicker());
 $('#helpClose').addEventListener('click', () => closeHelp());
+$('#helpBody').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-onboard-open]')) return;
+  // 도움말이 쓰던 history 칸을 안내 창이 이어 쓴다. 닫으며 back()을 부르고 바로 열면 back이 늦게 돌아
+  // 새 칸을 지워서 다음 뒤로가기에 앱이 꺼진다(menuTo와 같은 이유).
+  $('#helpSheet').hidden = true;
+  const at = layers.indexOf('help');
+  if (at >= 0) {
+    layers[at] = 'onboard';
+    try { history.replaceState({ layer: 'onboard' }, ''); } catch { /* file:// 등 */ }
+  }
+  openOnboard(0);
+});
+$('#onboardClose').addEventListener('click', () => closeOnboard());
+$('#onboardBody').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const ds = b.dataset;
+  if (ds.obGoal) {
+    state.profile.goalMode = ds.obGoal;
+    onboardStep = 1;
+  } else if (ds.obStep) {
+    onboardStep = Number(ds.obStep);
+  } else if (ds.obSex) {
+    state.profile.body = { ...(state.profile.body || {}), sex: ds.obSex };
+  } else if ('obInfo' in ds) {
+    const num = (id) => { const v = Number($(id).value); return v > 0 ? v : null; };
+    const age = num('#obAge'), height = num('#obHeight'), weight = num('#obWeight');
+    state.profile.body = { ...(state.profile.body || {}), ...(age ? { age } : {}), ...(height ? { height } : {}) };
+    if (weight) { day().weight = weight; state.profile.weight = weight; }
+    onboardStep = 2;
+  } else if (ds.obProgram) {
+    applyProgram(ds.obProgram);
+    finishOnboard();
+    return;
+  } else if ('obDone' in ds) {
+    finishOnboard();
+    return;
+  }
+  save();
+  renderOnboard();
+});
 
 document.addEventListener('click', (e) => {
   const t = e.target.closest('button, .history-day');
@@ -4708,6 +4851,8 @@ document.addEventListener('click', (e) => {
     return;
   } else if (ds.splitStart) {
     startFromLast(ds.splitStart);
+  } else if (ds.splitRoutine) {
+    if (!startFromRoutine(ds.splitRoutine)) return;
   } else if (ds.splitOwn) {
     day().split = ds.splitOwn;
     save();
@@ -4970,3 +5115,4 @@ render();
 restoreUi();
 protectStorage();
 initSync();
+if (needsOnboarding()) openOnboard(0);

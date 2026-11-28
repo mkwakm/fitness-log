@@ -1003,6 +1003,25 @@ body.has-dock main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .lift-pick { width: 100%; min-height: 44px; margin-bottom: 10px; }
 #liftDetail[hidden], .lift-pick[hidden] { display: none; }
 .data-body { display: flex; flex-direction: column; gap: 12px; }
+/* 첫 실행 안내 */
+.onboard .sheet-head h2 { flex: 1; }
+.onboard-body { display: flex; flex-direction: column; gap: 14px; max-width: 520px; width: 100%; margin: 0 auto; }
+.ob-q { margin: 8px 0 0; font-size: 1.2rem; }
+.ob-choices, .ob-programs { display: flex; flex-direction: column; gap: 8px; }
+.ob-choice, .ob-program { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-height: 60px; padding: 14px 16px; text-align: left; border-radius: var(--r-lg); }
+.ob-choice b, .ob-program b { font-size: 1.05rem; }
+.ob-choice span { color: var(--muted); font-size: 0.88rem; }
+.ob-choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.ob-program small { color: var(--muted); font-size: 0.82rem; }
+.ob-sex button { flex: 1; min-height: 44px; }
+.ob-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ob-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); }
+.ob-grid label span { display: flex; align-items: center; gap: 4px; }
+.ob-grid input { flex: 1; width: 100%; min-width: 0; min-height: 44px; }
+.ob-grid em { font-style: normal; font-size: 0.8rem; }
+.ob-next { min-height: 52px; font-size: 1rem; font-weight: 700; }
+.ob-skip { align-self: center; min-height: 40px; }
+.help-onboard { margin-top: 14px; }
 /* 끼니 세트: 식단 폼의 끼니 아래 버튼 줄, 끼니 카드 머리의 "세트로 저장" */
 .set-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .set-chips[hidden] { display: none; }

@@ -273,6 +273,16 @@
     </div>
   </div>
 
+  <!-- 첫 실행 안내: 빈 앱에서 한 번 (목표 → 내 정보 → 운동 방식). 다른 사람도 쓰게 하려면 빈 화면에서 시작하면 막막하다 -->
+  <div id="onboardSheet" class="sheet onboard" hidden role="dialog" aria-modal="true" aria-labelledby="onboardTitle">
+    <div class="sheet-head">
+      <h2 id="onboardTitle">시작하기</h2>
+      <span class="muted" id="onboardStep"></span>
+      <button class="del" id="onboardClose" aria-label="건너뛰기">✕</button>
+    </div>
+    <div class="sheet-body onboard-body" id="onboardBody"></div>
+  </div>
+
   <!-- 오운완 카드: 그 날 운동을 이미지 한 장으로 (share.js) -->
   <div id="shareSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="shareTitle">
     <div class="sheet-head">
