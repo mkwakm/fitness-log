@@ -124,9 +124,75 @@ function load() {
 }
 // 저장된 profile을 지금 모양으로 고친다. 읽을 때(load)와 다른 기기의 profile을 받을 때(sync.js) 부른다.
 function migrateProfile(profile) {
+  sanitizeProfile(profile);
   migrateArmParts(profile);
   migrateExKeys(profile);
   return profile;
+}
+// 망가진(또는 일부러 만든) 동기화·백업 파일의 설정이 앱을 멈추거나 화면에 코드를 넣지 않게 모양을 고친다.
+// 등록 음식 하나가 null이면 운동·식단·기록 탭이 다 멈췄고, 부위 목표·나이·키·루틴 세트 수의 '"><img …>'는 칸의 value="…"로 들어가 돌았다.
+function sanitizeProfile(p) {
+  const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const num = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) && typeof v !== 'object' ? Number(v) : null);
+  const str = (v) => (typeof v === 'string' ? v : '');
+  for (const k of ['weight', 'weightStep', 'restSec', 'weeklyGoal', 'waterGoal']) {
+    if (k in p && !(num(p[k]) > 0)) p[k] = DEFAULT_PROFILE[k];
+    else if (k in p) p[k] = num(p[k]);
+  }
+  for (const k of ['goal', 'proteinGoal']) if (k in p) p[k] = num(p[k]);
+  if ('theme' in p && p.theme !== 'light' && p.theme !== 'dark') p.theme = DEFAULT_PROFILE.theme;
+  if ('goalMode' in p && typeof p.goalMode !== 'string') p.goalMode = null;   // 이름이 맞는지는 goalMode()가 본다
+  for (const k of ['mets', 'parts', 'partGoals', 'volGoals', 'foods', 'routines']) if (k in p && !obj(p[k])) p[k] = {};
+  // 숫자만 담는 표: 숫자가 아니면 뺀다
+  for (const k of ['mets', 'partGoals', 'volGoals']) {
+    if (obj(p[k])) for (const [key, v] of Object.entries(p[k])) { if (num(v) === null) delete p[k][key]; else p[k][key] = num(v); }
+  }
+  if (obj(p.parts)) for (const [key, v] of Object.entries(p.parts)) if (!PART_ORDER.includes(v)) delete p.parts[key];
+  if (obj(p.foods)) {
+    for (const [k, f] of Object.entries(p.foods)) {
+      if (!obj(f) || !(num(f.kcal100) >= 0)) { delete p.foods[k]; continue; }
+      f.kcal100 = num(f.kcal100);
+      if ('protein100' in f) f.protein100 = num(f.protein100);
+      if ('units' in f) {
+        if (!obj(f.units)) delete f.units;
+        else for (const [u, g] of Object.entries(f.units)) { if (!(num(g) > 0)) delete f.units[u]; else f.units[u] = num(g); }
+      }
+    }
+  }
+  if (obj(p.routines)) {
+    for (const [k, items] of Object.entries(p.routines)) {
+      if (!Array.isArray(items)) { delete p.routines[k]; continue; }
+      p.routines[k] = items.filter((it) => obj(it) && typeof it.name === 'string' && it.name).map((it) => ({
+        ...it,
+        ...('sets' in it ? { sets: num(it.sets) } : {}),
+        ...('reps' in it ? { reps: Array.isArray(it.reps) ? it.reps.map((r) => num(r) ?? 0) : num(it.reps) } : {}),
+        ...('minutes' in it ? { minutes: num(it.minutes) } : {}),
+        ...('rest' in it ? { rest: num(it.rest) } : {}),
+      }));
+    }
+  }
+  if ('mealSets' in p) {
+    p.mealSets = Array.isArray(p.mealSets) ? p.mealSets.filter((m) => obj(m) && m.id && Array.isArray(m.items)).map((m) => ({
+      ...m, id: String(m.id).replace(/[^\w-]/g, '_'), name: str(m.name),
+      items: m.items.filter(obj).map((it) => ({ ...it, name: str(it.name), amount: str(it.amount), kcal: num(it.kcal), protein: num(it.protein) })),
+    })) : [];
+  }
+  if ('split' in p && p.split !== null && !(obj(p.split) && Array.isArray(p.split.days))) p.split = null;
+  if (obj(p.split)) {
+    p.split.days = p.split.days.filter((x) => typeof x === 'string');
+    p.split.rest = Array.isArray(p.split.rest) ? p.split.rest.filter((x) => Number.isInteger(x) && x >= 0 && x <= 6) : [];
+  }
+  for (const k of ['plates', 'body']) if (k in p && p[k] !== null && !obj(p[k])) delete p[k];
+  if (obj(p.plates)) {
+    if (num(p.plates.bar) === null) delete p.plates.bar;   // null이면 plateCfg가 0kg 바로 읽는다 — 지워서 기본 20kg으로
+    else p.plates.bar = num(p.plates.bar);
+    if ('sizes' in p.plates) p.plates.sizes = Array.isArray(p.plates.sizes) ? p.plates.sizes.map(num).filter((x) => x > 0) : [];
+  }
+  if (obj(p.body)) {
+    if ('sex' in p.body && p.body.sex !== 'm' && p.body.sex !== 'f') delete p.body.sex;
+    for (const k of ['age', 'height']) if (k in p.body) p.body[k] = num(p.body[k]);
+  }
+  return p;
 }
 // 운동 이름 키가 바뀌었다(2026-10-15: 띄어쓰기 무시, 다른 이름 → 정식 이름). 예전 키로 저장된
 // 직접 정한 MET·부위를 새 키로 옮긴다. 같은 키로 모이는 값이 여럿이면 이미 새 키에 있던 값을 남긴다.
@@ -324,7 +390,7 @@ function findFood(name) {
 // 표에 없는 음식을 지금 적은 양·칼로리 기준으로 등록한다.
 function rememberFood(name, amount, kcal, protein) {
   const key = foodName(name);
-  if (!key || !(kcal > 0)) return;
+  if (!key || !(kcal > 0) || BAD_KEYS.has(key)) return;   // "__proto__"로 저장하면 키가 아니라 프로토타입이 바뀐다
   // 표에 있던 음식을 고쳐 기억하는 거면 그 음식의 단위(1그릇=500g 등)를 그대로 써야 다음에도 같은 양이 된다
   const base = findFood(name)?.food;
   const grams = amountToGrams(amount, base) ?? base?.units?.['인분'] ?? DEFAULT_UNITS['인분'];
@@ -3048,7 +3114,16 @@ function renderWeekChart() {
     <div class="tile"><span class="muted">운동한 날</span><strong>${withWorkout}<small> / ${range}일</small></strong></div>`;
 }
 
+// 기록 탭(통계·달력)은 안 보일 땐 그리지 않고 "다시 그려야 함"만 적어 둔다. 기록이 2년치 쌓이면 다시 그리기의 3/4가
+// 여기였고, 운동 탭에서 세트를 체크할 때마다 안 보이는 통계를 다 다시 그렸다(휴대폰에서 탭 한 번에 0.3초 넘게).
+// 체중·1RM 그래프 창이 열려 있으면 그것도 "보이는 것"이다(그 창의 그래프를 여기서 그린다).
+let historyStale = false;
+function historyShown() {
+  return $('#history').classList.contains('active') || !$('#weightSheet').hidden || !$('#liftSheet').hidden;
+}
 function renderHistory() {
+  if (!historyShown()) { historyStale = true; return; }
+  historyStale = false;
   renderStreak();
   renderReport();
   renderWeekChart();
@@ -3502,13 +3577,24 @@ function suggestRoutineName(workouts) {
   return top.length ? `${top.join('·')} 날` : '내 루틴';
 }
 
+// 루틴 표는 사용자가 적은 이름(루틴·분할 이름)이 곧 키다. 그냥 routines[이름]으로 꺼내면 "constructor"·"toString" 같은
+// 이름이 Object의 함수를 꺼내 와서 .slice·.map에서 터지고(분할 카드가 throw하면 render()가 중간에 멈춘다),
+// "__proto__"로 저장하면 키가 아니라 프로토타입이 바뀌어 루틴이 조용히 사라진다.
+function routineOf(name) {
+  const r = state.profile.routines;
+  if (!r || typeof r !== 'object' || typeof name !== 'string' || !Object.hasOwn(r, name)) return null;
+  return Array.isArray(r[name]) ? r[name] : null;
+}
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);   // 저장 키로 못 쓰는 이름
+
 function saveRoutine() {
   const workouts = day().workouts;
   if (!workouts.length) return;
   const name = prompt('루틴 이름을 정해 주세요.', suggestRoutineName(workouts));
   if (!name?.trim()) return;
   const key = name.trim();
-  if (state.profile.routines?.[key] && !confirm(`'${key}' 루틴이 이미 있어요. 지금 운동으로 바꿀까요?`)) return;
+  if (BAD_KEYS.has(key)) { alert(`'${key}'는 루틴 이름으로 쓸 수 없어요. 다른 이름으로 정해 주세요.`); return; }
+  if (routineOf(key) && !confirm(`'${key}' 루틴이 이미 있어요. 지금 운동으로 바꿀까요?`)) return;
   (state.profile.routines ??= {})[key] = routineFrom(workouts);
   save();
   render();
@@ -3516,7 +3602,7 @@ function saveRoutine() {
 }
 
 function loadRoutineByName(key) {
-  const items = state.profile.routines?.[key];
+  const items = routineOf(key);
   if (!items || !confirm(`'${key}' 루틴 ${items.length}종을 불러올까요?\n중량은 그 운동의 최근 기록으로 채워요.`)) return;
   day().plan = key;                                    // 불러온 루틴이 곧 오늘의 계획
   pushRoutine(items);                                  // 무게는 최근 기록에서 세트마다
@@ -3529,7 +3615,7 @@ function loadRoutineByName(key) {
 // 루틴 이름만 날짜에 적어두고(day.plan), 남은 것은 그때그때 기록과 견줘서 계산한다.
 function planItems(date = currentDate) {
   const d = state.days[date];
-  const items = state.profile.routines?.[d?.plan];
+  const items = routineOf(d?.plan);
   if (!items) return null;
   const doneNames = new Set((d.workouts || []).map((w) => metKey(w.name)));
   return items.map((it) => {
@@ -3644,7 +3730,7 @@ function pushRoutine(items) {
   }));
 }
 function startFromRoutine(label) {
-  const items = state.profile.routines?.[label];
+  const items = routineOf(label);
   if (!items?.length) return false;
   day().split = label;
   day().plan = label;            // 루틴이 곧 오늘의 계획 (했음/남음이 보인다)
@@ -3681,7 +3767,7 @@ function applyProgram(key) {
   state.profile.split = { days: Object.keys(p.days), rest: [...p.rest] };
   const routines = (state.profile.routines ??= {});
   for (const [label, items] of Object.entries(p.days)) {
-    if (!routines[label]) routines[label] = items.map(([name, sets, reps]) => ({ name, sets, reps, minutes: null }));   // 같은 이름의 내 루틴은 그대로
+    if (!routineOf(label)) routines[label] = items.map(([name, sets, reps]) => ({ name, sets, reps, minutes: null }));   // 같은 이름의 내 루틴은 그대로
   }
   return true;
 }
@@ -3784,7 +3870,7 @@ function renderSplit() {
   }
   const last = lastSessionOf(label);
   // 그 분할을 아직 안 해 봤어도 같은 이름의 루틴(초보 프로그램 등)이 있으면 그 목록을 보여 준다
-  const routine = !last ? state.profile.routines?.[label] : null;
+  const routine = !last ? routineOf(label) : null;
   card.innerHTML = `<div class="card-head"><h3>오늘은 <span class="accent">${esc(label)}</span> 차례</h3>
       <span class="muted">${cfg.days.length}분할 ${k + 1}일차</span></div>
     ${week}${chips}
@@ -4084,6 +4170,7 @@ document.querySelectorAll('.tab').forEach((btn) => btn.addEventListener('click',
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === name));
+  if (name === 'history' && historyStale) renderHistory();   // 안 보일 때 미뤄 둔 걸 지금
   renderRestFab();
 }
 
@@ -4778,7 +4865,7 @@ document.addEventListener('click', (e) => {
     day().plan = null;
   } else if (ds.planAdd) {
     const [name, sets] = ds.planAdd.split(':');
-    const reps = state.profile.routines?.[day().plan]?.find((i) => metKey(i.name) === metKey(name))?.reps || 10;
+    const reps = routineOf(day().plan)?.find((i) => metKey(i?.name) === metKey(name))?.reps || 10;
     day().workouts.push({ id: uid(), name, minutes: null, sets: setsLikeLast(name, sets, reps, { progress: true }) });
   } else if (ds.loadRoutine) {
     loadRoutineByName(ds.loadRoutine);

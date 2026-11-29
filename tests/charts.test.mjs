@@ -78,5 +78,32 @@ export default async function (t) {
     save(); render();
   });
   t.ok(await page.locator('#volCard').isHidden(), '유산소만 있으면 볼륨 카드 숨김');
+
+  // ── 안 보이는 기록 탭은 미뤘다가 열 때 그린다 (기록이 쌓여도 운동 탭이 무겁지 않게) ──
+  await tab(page, 'workouts');
+  const before = await page.evaluate(() => document.querySelector('#streakTiles').textContent);
+  const r = await page.evaluate(() => {
+    let calls = 0;
+    const orig = renderCalendar;
+    renderCalendar = (...a) => { calls += 1; return orig(...a); };
+    state.days[shiftDate(todayStr(), -3)] = { meals: [], note: '', workouts: [{ id: 'ow', name: '벤치프레스', sets: [{ weight: 90, reps: 5, done: true }] }] };
+    state.days[todayStr()] = { meals: [], note: '', workouts: [{ id: 'nw', name: '벤치프레스', sets: [{ weight: 100, reps: 5, done: true }] }] };
+    save(); render(); render();
+    const hidden = calls;
+    showTab('history');
+    renderCalendar = orig;
+    return { hidden, shown: calls };
+  });
+  t.eq(r.hidden, 0, '운동 탭에 있는 동안엔 기록 탭을 다시 안 그림');
+  t.eq(r.shown, 1, '기록 탭을 열면 그때 한 번 그림');
+  t.ok((await text(page, '#calDetail')).includes('벤치프레스') || (await page.evaluate(() => document.querySelector('#calGrid').innerHTML.includes(todayStr()))), '열었을 때 방금 바뀐 기록이 보임');
+  await tab(page, 'workouts');
+  await page.click('#menuBtn');
+  await page.click('#liftOpen');
+  await wait(page, 80);
+  t.ok(await page.locator('#liftChart circle').count() >= 1, '운동 탭에서 연 1RM 그래프 창은 바로 그려짐');
+  const was = await text(page, '#liftChart p');
+  await page.evaluate(() => { state.days[todayStr()].workouts[0].sets[0].weight = 120; save(); render(); });
+  t.ok((await text(page, '#liftChart p')) !== was, `창이 열린 동안엔 기록이 바뀌면 같이 다시 그림 (${was} → ${await text(page, '#liftChart p')})`);
   t.noErrors(page);
 }

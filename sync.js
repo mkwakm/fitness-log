@@ -41,14 +41,45 @@ function mergeList(mine, theirs, theirsNewer, deleted) {
 }
 
 // 넘어온 날짜 하나를 안전한 모양으로 고친다. 손상된 파일이 그대로 저장되면 앱이 안 열린다.
+// 숫자 칸: 숫자로 읽히면 숫자, 아니면 비움. 숫자 칸 값은 화면의 <input value="…">에 그대로 들어가서,
+// 망가진(또는 일부러 만든) 파일의 '"><img …>' 같은 글자가 화면에 코드로 들어갔다(테스트에서 실제로 돌았다).
+function safeNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function numFields(o, keys) {
+  const out = { ...o };
+  for (const k of keys) if (k in out) out[k] = safeNum(out[k]);
+  return out;
+}
+// id는 data-… 속성에 그대로 들어간다 — 앱이 만드는 id(uid: 영문·숫자)에 없는 글자는 바꾼다 (양쪽 기기가 똑같이 바꾸니 합치기엔 지장 없다)
+function safeId(id) {
+  return String(id).replace(/[^\w-]/g, '_');
+}
+function safeSet(s) {
+  const out = numFields(s, ['weight', 'reps', 'min', 'km', 'rir', 'doneAt']);
+  if ('drops' in out) {
+    const drops = Array.isArray(out.drops) ? out.drops.filter((x) => x && typeof x === 'object').map((x) => numFields(x, ['weight', 'reps'])) : [];
+    if (drops.length) out.drops = drops;
+    else delete out.drops;
+  }
+  return out;
+}
 function safeDay(d) {
+  const str = (v) => (typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v));
   return {
-    ...d,
-    meals: Array.isArray(d.meals) ? d.meals.filter((x) => x && x.id) : [],
-    workouts: Array.isArray(d.workouts) ? d.workouts.filter((x) => x && x.id && Array.isArray(x.sets)) : [],
+    ...numFields(d, ['weight', 'fat', 'muscle', 'waist', 'water', 'sessionMin', 'sessionStart', 'updatedAt']),
+    meals: Array.isArray(d.meals) ? d.meals.filter((x) => x && typeof x === 'object' && x.id)
+      .map((x) => ({ ...numFields(x, ['kcal', 'protein']), id: safeId(x.id), name: str(x.name), ...('type' in x ? { type: str(x.type) } : {}), ...('amount' in x ? { amount: str(x.amount) } : {}) })) : [],
+    // 세트 목록 안의 null 하나가 모든 탭을 멈추게 했다(새로고침해도 그대로) — 객체가 아닌 세트는 버린다
+    workouts: Array.isArray(d.workouts) ? d.workouts.filter((x) => x && typeof x === 'object' && x.id && Array.isArray(x.sets))
+      .map((x) => ({ ...numFields(x, ['rest', 'minutes']), id: safeId(x.id), name: str(x.name), sets: x.sets.filter((s) => s && typeof s === 'object').map(safeSet) })) : [],
     note: typeof d.note === 'string' ? d.note : '',
-    ...('bodyPhotos' in d ? { bodyPhotos: Array.isArray(d.bodyPhotos) ? d.bodyPhotos.filter((x) => x && typeof x.id === 'string') : [] } : {}),
-    ...(Array.isArray(d.deleted) && d.deleted.length ? { deleted: d.deleted } : {}),
+    ...('split' in d ? { split: d.split === null || d.split === undefined ? null : str(d.split) } : {}),
+    ...('plan' in d ? { plan: d.plan === null || d.plan === undefined ? null : str(d.plan) } : {}),
+    ...('bodyPhotos' in d ? { bodyPhotos: Array.isArray(d.bodyPhotos) ? d.bodyPhotos.filter((x) => x && typeof x.id === 'string') : [] } : {}),   // 사진 id는 IndexedDB 키라 바꾸지 않는다(화면엔 esc로 들어간다)
+    ...(Array.isArray(d.deleted) && d.deleted.length ? { deleted: d.deleted.map(safeId) } : {}),
     // 운동 시간: 하루(1,440분)를 넘는 값, 하루 넘게 켜져 있던 타이머는 "끝내기"를 잊은 흔적이라 버린다
     ...(Number(d.sessionMin) > 1440 ? { sessionMin: null } : {}),
     ...(Number(d.sessionStart) > 0 && Date.now() - Number(d.sessionStart) > 86400000 ? { sessionStart: null } : {}),
