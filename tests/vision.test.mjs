@@ -245,6 +245,10 @@ export default async function (t) {
   t.eq([real.b.length, real.mean.length], [real.labels.length, real.dim], 'b·mean 길이가 맞음');
   const unknown = await D.evaluate((labels) => labels.filter((l) => !estimateKcal(l, '1인분')), real.labels);
   t.eq(unknown, [], `분류기의 음식 이름 ${real.labels.length}개가 모두 food-db.js에서 칼로리가 나옴`);
+  // 끝말 평균("찌개 종류 평균")으로만 잡히는 이름은 칼로리가 엉뚱하다 (골뱅이국수무침 → "무침" 43kcal).
+  // 그런 이름은 train_food_vision.py의 LABEL_MAP·FOOD74_MAP에서 표에 있는 음식으로 이어 줄 것.
+  const vague = await D.evaluate((labels) => labels.filter((l) => estimateKcal(l, '1인분')?.generic), real.labels);
+  t.eq(vague, [], '분류기의 음식 이름이 끝말 평균으로 떨어지지 않음');
   t.ok(/self\.VISION_HEAD_URL \?\? 'food-vision\.json'/.test(readFileSync(join(ROOT, 'vision.js'), 'utf8')), '앱은 기본으로 food-vision.json을 읽음');
 
   // ── 견주는 규칙 (rankFoods) ──

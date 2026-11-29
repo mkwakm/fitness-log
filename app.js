@@ -371,7 +371,7 @@ function findFoodIn(n) {
   return best;
 }
 // 표기만 다른 이름 (식약처 표는 오른쪽 표기를 쓴다)
-const SPELLING = [['계란', '달걀'], ['쭈꾸미', '주꾸미'], ['까스', '가스'], ['후라이', '프라이'], ['쏘세지', '소시지'],
+const SPELLING = [['계란', '달걀'], ['쭈꾸미', '주꾸미'], ['까스', '가스'], ['후라이', '프라이'], ['쏘세지', '소시지'], ['소세지', '소시지'],
   ['만두국', '만둣국'], ['뼈해장국', '뼈다귀해장국'], ['자장', '짜장'], ['쨈', '잼']];
 function findFood(name) {
   const n = foodName(name);
@@ -379,12 +379,24 @@ function findFood(name) {
   const hit = findFoodIn(n);
   if (hit && !hit.food.generic) return hit;
   // 못 찾았거나 "○○찌개 평균"으로만 잡혔으면 표기를 바꿔 한 번 더 (계란말이 → 달걀말이, 돈까스 → 돈가스)
-  const alt = SPELLING.reduce((s, [a, b]) => s.replaceAll(a, b), n);
-  if (alt !== n) {
+  for (const alt of spellingAlts(n)) {
     const again = findFoodIn(alt);
     if (again && !again.food.generic) return again;
   }
   return hit;
+}
+
+// 표기만 다른 이름들. 표의 이름이 어느 쪽인지 음식마다 달라서(돈가스 ↔ 생선까스) 양쪽으로 다 바꿔 본다.
+function spellingAlts(n) {
+  const all = SPELLING.reduce((s, [a, b]) => s.replaceAll(a, b), n);
+  const out = all === n ? [] : [all];
+  for (const [a, b] of SPELLING) {
+    for (const [x, y] of [[a, b], [b, a]]) {
+      const alt = n.replaceAll(x, y);
+      if (alt !== n && !out.includes(alt)) out.push(alt);
+    }
+  }
+  return out;
 }
 
 // 표에 없는 음식을 지금 적은 양·칼로리 기준으로 등록한다.

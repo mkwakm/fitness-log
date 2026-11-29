@@ -167,44 +167,80 @@ def shrink(raw, dest):
     im.save(dest, 'JPEG', quality=88)
 
 
-def sample_zip(path, counts, per_class):
-    """받아 둔 tar(안에 zip 하나)에서 부족한 음식의 사진만 골라 줄여 담는다.
+def sub_zips(z):
+    """zip 안에 또 들어 있는 zip (74번은 파일에 따라 분류별 zip을 한 번 더 담고 있다)."""
+    subs = [i for i in z.infolist() if not i.is_dir() and i.filename.lower().endswith('.zip')]
+    subs.sort(key=lambda i: i.header_offset)
+    return subs
 
-    한 음식의 사진이 수백 장이면 **고르게 건너뛰며** 뽑는다 — 앞에서부터 250장만 가져오면 같은
-    식당·같은 각도만 담길 수 있다.
+
+def pick_from(z, counts, per_class, label):
+    """zip 하나에서 아직 부족한 음식의 사진만 골라 줄여 담는다.
+
+    고를 것을 **먼저 다 정하고 파일 안 순서대로** 읽는다. 안쪽 zip이 압축돼 있으면 뒤로
+    되감을 때마다 처음부터 다시 풀어야 하므로, 앞으로만 읽어야 한 번에 끝난다.
+    한 음식의 사진이 수백 장이면 고르게 건너뛰며 뽑는다 (앞에서부터 250장만 가져오면 같은
+    식당·같은 각도만 담길 수 있다).
     """
-    kept = 0
-    with TarParts(path) as view, zipfile.ZipFile(view) as z:
-        by_code = {}
-        for info in z.infolist():
-            if info.is_dir() or not info.filename.lower().endswith(('.jpg', '.jpeg', '.png')):
-                continue
-            code = next((c for c in info.filename.split('/') if len(c) == 8 and c.isdigit()), None)
-            if code:
-                by_code.setdefault(code, []).append(info)
-        log(f'  zip 안: 음식 {len(by_code)}종 · 사진 {sum(len(v) for v in by_code.values())}장')
-        last = time.time()
-        for code, infos in sorted(by_code.items()):
-            need = per_class - counts.get(code, 0)
-            if need <= 0:
-                continue
-            step = max(1, len(infos) // need)
-            dest_dir = os.path.join(IMG, code)
-            os.makedirs(dest_dir, exist_ok=True)
-            for info in infos[::step][:need]:
-                dest = os.path.join(dest_dir, os.path.basename(info.filename).rsplit('.', 1)[0] + '.jpg')
-                try:
-                    with z.open(info) as src:
-                        shrink(src.read(), dest)
-                except Exception as e:
-                    log('  건너뜀:', info.filename, e)
-                    continue
-                counts[code] = counts.get(code, 0) + 1
-                kept += 1
-                if time.time() - last > 60:
-                    last = time.time()
-                    log(f'  {code} … 남긴 사진 {kept}장 · 음식 {len(counts)}종')
+    by_code, seen = {}, 0
+    for info in z.infolist():
+        if info.is_dir() or not info.filename.lower().endswith(('.jpg', '.jpeg', '.png')):
+            continue
+        seen += 1
+        code = next((c for c in info.filename.split('/') if len(c) == 8 and c.isdigit()), None)
+        if code:
+            by_code.setdefault(code, []).append(info)
+    if seen:
+        log(f'  {label}: 사진 {seen}장 · 음식 코드가 붙은 것 '
+            f'{sum(len(v) for v in by_code.values())}장 ({len(by_code)}종)')
+    todo = []
+    for code, infos in by_code.items():
+        need = per_class - counts.get(code, 0)
+        if need <= 0:
+            continue
+        step = max(1, len(infos) // need)
+        for info in infos[::step][:need]:
+            todo.append((info.header_offset, code, info))
+    todo.sort(key=lambda t: t[0])
+    kept, last = 0, time.time()
+    for _at, code, info in todo:
+        dest_dir = os.path.join(IMG, code)
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, os.path.basename(info.filename).rsplit('.', 1)[0] + '.jpg')
+        try:
+            with z.open(info) as src:
+                shrink(src.read(), dest)
+        except Exception as e:
+            log('  건너뜀:', info.filename, e)
+            continue
+        counts[code] = counts.get(code, 0) + 1
+        kept += 1
+        if time.time() - last > 60:
+            last = time.time()
+            log(f'  {code} … 남긴 사진 {kept}장 · 음식 {len(counts)}종')
     return kept
+
+
+def pick_tree(z, counts, per_class, label='zip 안', depth=0):
+    """zip과 그 안의 zip을 모두 훑는다."""
+    kept = pick_from(z, counts, per_class, label)
+    if depth >= 3:
+        return kept
+    for info in sub_zips(z):
+        slow = '' if info.compress_type == zipfile.ZIP_STORED else ', 압축돼 있어 두 번 풀어야 해요'
+        log(f'  안쪽 zip 열기: {info.filename} ({info.file_size / 1e9:.1f}GB{slow})')
+        try:
+            with z.open(info) as raw, zipfile.ZipFile(raw) as inner:
+                kept += pick_tree(inner, counts, per_class, info.filename, depth + 1)
+        except Exception as e:
+            log(f'  안쪽 zip 실패: {info.filename} {e}')
+    return kept
+
+
+def sample_zip(path, counts, per_class):
+    """받아 둔 tar(안에 zip 하나)에서 부족한 음식의 사진만 골라 줄여 담는다."""
+    with TarParts(path) as view, zipfile.ZipFile(view) as z:
+        return pick_tree(z, counts, per_class)
 
 
 def download_tar(file_sn, dest, total_gb):

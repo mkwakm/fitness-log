@@ -39,8 +39,8 @@ export default async function (t) {
   for (const n of dishes) { const e = await est(n, ''); if (!e || e.key !== n || e.generic) miss2.push(n); }
   t.eq(miss2, [], `흔한 외식 ${dishes.length}가지가 제 이름으로 있음`);
 
-  // ── 사진 인식이 아는데 식약처 표엔 없던 음식 (2026-11-28에 ①에 더했다) ──
-  const added = ['과메기', '떡꼬치', '멍게', '산낙지', '수정과', '젓갈', '편육', '한과', '쥐치채'];
+  // ── 사진 인식이 아는데 식약처 표엔 없던 음식 (2026-11-28~29에 ①에 더했다) ──
+  const added = ['과메기', '떡꼬치', '멍게', '산낙지', '수정과', '젓갈', '편육', '한과', '쥐치채', '양배추구이'];
   const miss3 = [];
   for (const n of added) { const e = await est(n, '1인분'); if (!e || e.key !== n || e.generic) miss3.push(n); }
   t.eq(miss3, [], `표에 없던 음식 ${added.length}가지가 제 이름으로 들어감 (분류기 이름은 모두 칼로리가 나와야 한다)`);
@@ -63,6 +63,8 @@ export default async function (t) {
   t.eq((await est('계란말이', '100g'))?.key, '달걀말이', '계란말이 → 달걀말이');
   t.eq((await est('돈까스', '100g'))?.key, '돈가스', '돈까스 → 돈가스');
   t.eq((await est('쭈꾸미볶음', '100g'))?.key, '주꾸미볶음', '쭈꾸미 → 주꾸미');
+  t.eq((await est('소세지볶음', '100g'))?.key, '소시지볶음', '소세지 → 소시지');
+  t.eq((await est('생선가스', '100g'))?.key, '생선까스', '생선가스 → 생선까스 ("가스" 종류 평균이 아니라)');
   t.eq((await est('뼈해장국', '1그릇'))?.key, '뼈해장국', '뼈해장국 (뼈다귀해장국 값)');
   t.ok(await same('뼈해장국', '뼈다귀해장국'), '뼈해장국 = 뼈다귀해장국');
   t.ok(await same('불고기', '소불고기'), '불고기 = 소불고기');
