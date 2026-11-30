@@ -49,6 +49,15 @@ def load_parts(limit=0):
     return got
 
 
+def _runs(sorted_ids):
+    """정렬된 id 배열에서 같은 값이 이어지는 구간들의 (시작, 끝)."""
+    import numpy as np
+    cut = np.flatnonzero(np.diff(sorted_ids)) + 1
+    starts = np.concatenate([[0], cut])
+    ends = np.concatenate([cut, [len(sorted_ids)]])
+    return starts, ends
+
+
 def unit(X, mean):
     import numpy as np
     Z = X - mean
@@ -57,13 +66,18 @@ def unit(X, mean):
     return Z / n
 
 
-def logistic_l1_train(X, f, ltrb, pos, iters=10, lr=1.0, wd=1e-3, pos_weight=5.0):
-    """foodness는 가중 로지스틱(뉴턴법), ltrb는 양성 칸에서만 L1에 가깝게(IRLS). → (W[5, D], b[5])"""
+def logistic_l1_train(X, f, ltrb, pos, iters=10, lr=1.0, wd=1e-3, pos_weight=1.0, weight=None):
+    """foodness는 가중 로지스틱(뉴턴법), ltrb는 양성 칸에서만 L1에 가깝게(IRLS). → (W[5, D], b[5])
+
+    weight: 칸마다의 가중치. make_trays가 양성 칸은 전부, 음성 칸은 일부만 남기므로
+    그대로 배우면 "거의 다 음식"으로 본다(표본의 62%가 양성인데 실제는 8.6%). 음성 칸에
+    버린 몫만큼 무게를 돌려주는 보정이 필요하다 — train()이 만들어 넘긴다."""
     import numpy as np
     n, d = X.shape
     A = np.concatenate([X, np.ones((n, 1), np.float32)], 1)       # 마지막 열 = 상수항
     W = np.zeros((5, d + 1), np.float32)
-    w0 = np.where(f > 0.5, pos_weight, 1.0).astype(np.float32)    # 양성 칸이 적어서 더 무겁게 본다
+    w0 = (np.ones(n, np.float32) if weight is None else weight.astype(np.float32)).copy()
+    w0[f > 0.5] *= pos_weight
     I = np.eye(d + 1, dtype=np.float32) * wd
     I[-1, -1] = 0
     for _ in range(iters):                                        # 뉴턴: (AᵀSA + λI) Δ = Aᵀ(y - p)
@@ -111,10 +125,24 @@ def decode(feat, W, b, mean, foodness, grid=GRID):
 
 
 def nms(boxes, thr):
-    out = []
-    for b in sorted(boxes, key=lambda x: -x[4]):
-        if all(iou(o, b) <= thr for o in out):
-            out.append(b)
+    """겹치는 상자를 솎아 내되, 솎인 상자를 버리지 않고 **점수로 가중 평균**해 남은 상자를 고친다.
+    한 음식에 칸이 여럿 걸리는데 칸마다 네 변까지의 거리를 조금씩 다르게 본다 — 평균이 훨씬 정확하다."""
+    out, acc = [], []
+    for bx in sorted(boxes, key=lambda x: -x[4]):
+        at = -1
+        for i, o in enumerate(out):
+            if iou(o, bx) > thr:
+                at = i
+                break
+        if at < 0:
+            out.append(list(bx))
+            acc.append([bx[0] * bx[4], bx[1] * bx[4], bx[2] * bx[4], bx[3] * bx[4], bx[4]])
+        else:
+            a = acc[at]
+            for k in range(4):
+                a[k] += bx[k] * bx[4]
+            a[4] += bx[4]
+            out[at][:4] = [a[k] / a[4] for k in range(4)]
     return out
 
 
@@ -143,37 +171,46 @@ def holdout_boxes(n=HOLD_N, seed=777):
     return out
 
 
+def match(found, truth, thr):
+    """찾은 상자를 진짜 상자에 하나씩 붙인다 (겹침이 thr 이상일 때만)."""
+    left = list(truth)
+    hit = 0
+    for f in found:
+        best, at = 0, -1
+        for j, g in enumerate(left):
+            v = iou(f, g)
+            if v > best:
+                best, at = v, j
+        if best >= thr:
+            hit += 1
+            left.pop(at)
+    return hit
+
+
 def score(hold, W, b, mean, foodness=0.5, iou_nms=0.4, max_area=0.8):
-    """재현율·정밀도 (배치별로도)."""
+    """재현율·정밀도 (배치별로도). 느슨한 겹침(0.3)도 함께 — 자리가 문제인지 찾기가 문제인지 보려고."""
     from collections import defaultdict
-    tot = defaultdict(lambda: [0, 0, 0])        # 배치 → [맞은 수, 진짜 수, 찾은 수]
+    tot = defaultdict(lambda: [0, 0, 0, 0])     # 배치 → [맞은 수, 진짜 수, 찾은 수, 느슨하게 맞은 수]
     for feat, truth, lay in hold:
         found = [f for f in nms(decode(feat, W, b, mean, foodness), iou_nms) if f[2] * f[3] <= max_area][:8]
-        left = list(truth)
-        hit = 0
-        for f in found:
-            best, at = 0, -1
-            for j, g in enumerate(left):
-                v = iou(f, g)
-                if v > best:
-                    best, at = v, j
-            if best >= IOU_HIT:
-                hit += 1
-                left.pop(at)
+        hit = match(found, truth, IOU_HIT)
+        loose = match(found, truth, 0.3)
         for key in ('전체', lay):
             tot[key][0] += hit
             tot[key][1] += len(truth)
             tot[key][2] += len(found)
+            tot[key][3] += loose
     return tot
 
 
 def report(tot):
     for key in ['전체'] + sorted(k for k in tot if k != '전체'):
-        hit, truth, found = tot[key]
+        hit, truth, found, loose = tot[key]
         r = hit / truth if truth else 0
         p = hit / found if found else 0
-        log(f'  {key:8s} 재현율 {r:.0%} · 정밀도 {p:.0%} (맞음 {hit} / 진짜 {truth} / 찾음 {found})')
-    hit, truth, found = tot['butted']
+        lr_ = loose / truth if truth else 0
+        log(f'  {key:8s} 재현율 {r:.0%} (느슨 {lr_:.0%}) · 정밀도 {p:.0%} (맞음 {hit} / 진짜 {truth} / 찾음 {found})')
+    hit, truth, found, loose = tot['butted']
     return (hit / truth if truth else 0)
 
 
@@ -188,30 +225,46 @@ def train(out_path=OUT, parts=0, hold_n=HOLD_N):
     mean = X.mean(0)
     Xu = unit(X, mean)
     del X
+    # 표본 보정: 장마다 양성 칸은 전부 남기고 음성 칸은 일부만 남겼다. 음성 칸 하나가
+    # 버려진 칸 (1024 - 양성) / 남긴 음성 개만큼을 대표한다 — 안 돌려주면 "거의 다 음식"이 된다.
+    img = d['img']
+    order = np.argsort(img, kind='stable')
+    weight = np.ones(len(f), np.float32)
+    for i0, i1 in zip(*_runs(img[order])):
+        rows = order[i0:i1]
+        npos = int(pos[rows].sum())
+        nneg = len(rows) - npos
+        if nneg > 0:
+            weight[rows[~pos[rows]]] = (GRID * GRID - npos) / nneg
+    log(f'음성 칸 가중치 평균 {weight[~pos].mean():.1f} (표본에서 버린 몫)')
     t0 = time.time()
-    W, b = logistic_l1_train(Xu, f, ltrb, pos)
+    W, b = logistic_l1_train(Xu, f, ltrb, pos, weight=weight)
     log(f'학습 {time.time() - t0:.0f}초')
     del Xu, ltrb
 
     log(f'\n채점용 사진 {hold_n}장 합성 (학습에 안 쓴 조각으로)')
     hold = holdout_boxes(hold_n)
     best = None
-    for fo in (0.4, 0.5, 0.6, 0.7):
-        tot = score(hold, W, b, mean, foodness=fo)
-        log(f'\nfoodness {fo}')
-        bu = report(tot)
-        allr = tot['전체'][0] / max(1, tot['전체'][1])
-        allp = tot['전체'][0] / max(1, tot['전체'][2])
-        f1 = 2 * allr * allp / max(1e-6, allr + allp)
-        if not best or f1 > best[0]:
-            best = (f1, fo, bu)
-    log(f'\n가장 나은 foodness {best[1]} (F1 {best[0]:.2f}, butted 재현율 {best[2]:.0%})')
+    for fo in (0.3, 0.4, 0.5, 0.6):
+        for iu in (0.3, 0.45, 0.6):
+            tot = score(hold, W, b, mean, foodness=fo, iou_nms=iu)
+            log('')
+            log(f'foodness {fo} · iou {iu}')
+            bu = report(tot)
+            allr = tot['전체'][0] / max(1, tot['전체'][1])
+            allp = tot['전체'][0] / max(1, tot['전체'][2])
+            f1 = 2 * allr * allp / max(1e-6, allr + allp)
+            if not best or f1 > best[0]:
+                best = (f1, fo, bu, iu)
+    log('')
+    log(f'가장 나은 foodness {best[1]} · iou {best[3]} (F1 {best[0]:.2f}, butted 재현율 {best[2]:.0%})')
 
     head = {
         'model': MODEL_ID, 'input': SIZE, 'patch': PATCH, 'dim': int(W.shape[1]),
         'trained': time.strftime('%Y-%m-%d'),
         'images': int(len(np.unique(d['img']))),
         'foodness': best[1],
+        'iou': best[3],
         'mean': [round(float(v), 5) for v in mean],
         'W': base64.b64encode(np.ascontiguousarray(W, dtype='<f4').tobytes()).decode(),
         'b': [round(float(v), 5) for v in b],

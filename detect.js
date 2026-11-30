@@ -24,6 +24,9 @@ async function loadDetectHead() {
     const W = new Float32Array(raw.buffer);
     if (W.length !== 5 * dim) return null;                // 0번 줄 = foodness, 1~4번 = ltrb
     detectHead = { dim, W, b: h.b, mean: Float32Array.from(h.mean), labels: 5 };
+    // 학습이 홀드아웃으로 고른 기준값이 적혀 있으면 그걸 쓴다 (DETECT의 기본값은 머리가 없을 때용)
+    if (typeof h.foodness === 'number') DETECT.foodness = h.foodness;
+    if (typeof h.iou === 'number') DETECT.iou = h.iou;
   } catch { /* 없거나 깨졌으면 한 장짜리 흐름으로 (오프라인·옛 캐시에서 실제로 생긴다) */ }
   return detectHead;
 }
@@ -65,11 +68,24 @@ function iouOf(a, b) {
   return i / (a.w * a.h + b.w * b.h - i);
 }
 
-// 겹치는 상자를 솎아 낸다 (점수 높은 것부터 — 한 음식에 칸이 여럿 걸린다)
+// 겹치는 상자를 솎아 내되, 솎인 상자를 버리지 않고 **점수로 가중 평균**해 남은 상자를 고친다.
+// 한 음식에 칸이 여럿 걸리는데 칸마다 네 변까지의 거리를 조금씩 다르게 본다 — 평균이 훨씬 정확하다
+// (합성 식판 채점에서 상자가 헐거운 게 가장 큰 실패였다). tools/train_detect.py의 nms와 같은 계산.
 function nmsBoxes(boxes, iou) {
-  const out = [];
+  const out = [], acc = [];
   for (const b of [...boxes].sort((p, q) => q.score - p.score)) {
-    if (out.every((o) => iouOf(o, b) <= iou)) out.push(b);
+    let at = -1;
+    for (let i = 0; i < out.length; i++) {
+      if (iouOf(out[i], b) > iou) { at = i; break; }
+    }
+    if (at < 0) {
+      out.push({ ...b });
+      acc.push([b.x * b.score, b.y * b.score, b.w * b.score, b.h * b.score, b.score]);
+    } else {
+      const a = acc[at];
+      a[0] += b.x * b.score; a[1] += b.y * b.score; a[2] += b.w * b.score; a[3] += b.h * b.score; a[4] += b.score;
+      out[at].x = a[0] / a[4]; out[at].y = a[1] / a[4]; out[at].w = a[2] / a[4]; out[at].h = a[3] / a[4];
+    }
   }
   return out;
 }

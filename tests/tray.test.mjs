@@ -136,6 +136,10 @@ export default async function (t) {
   }), [0, 0, 1, 1, 1], '세로로 길쭉한 사진도 여백을 뺀 원본 좌표로 돌아온다');
   t.eq(await D.evaluate(() => nmsBoxes([{ x: 0, y: 0, w: .5, h: .5, score: .9 }, { x: .02, y: .02, w: .5, h: .5, score: .8 }], 0.4).length), 1, '겹친 상자는 하나만');
   t.eq(await D.evaluate(() => nmsBoxes([{ x: 0, y: 0, w: .3, h: .3, score: .9 }, { x: .5, y: .5, w: .3, h: .3, score: .8 }], 0.4).length), 2, '떨어진 상자는 둘 다');
+  t.eq(await D.evaluate(() => {
+    const [b] = nmsBoxes([{ x: 0, y: 0, w: .4, h: .4, score: 1 }, { x: .02, y: .02, w: .4, h: .4, score: 1 }], 0.4);
+    return [Math.round(b.x * 1000) / 1000, Math.round(b.y * 1000) / 1000, b.w, b.h];
+  }), [0.01, 0.01, 0.4, 0.4], '솎인 상자는 버리지 않고 평균을 낸다 (칸마다 상자를 조금씩 다르게 본다)');
   t.eq(await D.evaluate(() => decodeBoxes(new Float32Array(32 * 32 * 384), { W: new Float32Array(5 * 384), b: [-99, 0, 0, 0, 0], dim: 384, mean: new Float32Array(384) }, 32).length), 0, '음식이 없으면 상자도 없다');
   t.eq(await D.evaluate(() => {
     const W = new Float32Array(5 * 384), mean = new Float32Array(384);
