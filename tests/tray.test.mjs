@@ -2,7 +2,7 @@
 // 검토 화면(#scanSheet) · 톡 쳐서 넣기 · 넣은 줄의 크롭 배우기.
 // 가짜 엔진·사진 만들기는 vision.test.mjs와 같은 것을 쓴다 (실제 모델 50MB를 받지 않는다).
 import { tab } from './lib.mjs';
-import { fake, RED } from './vision.test.mjs';
+import { fake, pickPhoto, RED } from './vision.test.mjs';
 
 export default async function (t) {
   // ── 한 사진을 여러 줄이 나눠 가질 때 ──
@@ -65,4 +65,43 @@ export default async function (t) {
   t.eq(await B.evaluate((d) => state.days[d].meals.length, before), 2, '열 때 보던 날짜에 들어간다');
   t.eq(await B.evaluate(() => day().meals.length), 0, '넘어간 날짜에는 안 들어간다');
   t.noErrors(B);
+
+  // ── 톡 쳐서 넣기: 검출기가 놓친 반찬을 메운다 ──
+  const C = await t.open({ init: { fn: fake } });
+  await tab(C, 'meals');
+  await pickPhoto(C, RED);                       // 사진을 IndexedDB에 넣는다 (잘라 알아보려면 실제 사진이 필요하다)
+  await C.waitForFunction(() => pendingPhoto);   // 사진을 줄이고 담는 동안 기다린다
+  const photo = await C.evaluate(() => pendingPhoto);
+  await C.evaluate((p) => startScan(p, [{ x: 0.05, y: 0.05, w: 0.3, h: 0.3 }, { x: 0.4, y: 0.05, w: 0.3, h: 0.3 }]), photo);
+  const calls = await C.evaluate(() => FAKE_VISION.calls);
+  t.ok(calls >= 2, '상자마다 잘라서 알아본다');
+  await C.evaluate(() => scanTap(0.5, 0.8));
+  await C.waitForFunction(() => scan.rows.length === 3);
+  t.eq(await C.locator('#scanSheet .scan-row').count(), 3, '사진을 톡 치면 줄이 하나 는다');
+  t.ok(await C.evaluate((c) => FAKE_VISION.calls > c, calls), '톡 친 자리를 잘라 알아본다');
+  t.ok(await C.evaluate(() => {
+    const [a, b] = [scan.rows[1].box, scan.rows[2].box];
+    return a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1];
+  }), '새 상자는 있던 상자와 안 겹친다');
+  t.ok(await C.evaluate(() => scan.rows[2].box.every((v) => v >= 0 && v <= 1) && scan.rows[2].box[0] + scan.rows[2].box[2] <= 1), '사진 밖으로 나가지 않는다');
+  // 있는 상자 안을 치면(한 칸에 음식이 둘일 때) 최소 크기로 넣는다
+  await C.evaluate(() => scanTap(0.2, 0.2));
+  await C.waitForFunction(() => scan.rows.length === 4);
+  t.ok(await C.evaluate(() => {
+    const b = scan.rows[3].box;
+    return b[2] < 0.2 && b[3] < 0.2 && b[0] <= 0.2 && b[0] + b[2] >= 0.2 && b[1] <= 0.2 && b[1] + b[3] >= 0.2;
+  }), '있는 상자 안을 치면 작게 넣는다 (한 칸에 음식이 둘일 수 있다)');
+
+  // 모서리 손잡이로 상자 키우기
+  const box0 = await C.evaluate(() => scan.rows[2].box.slice());
+  const grip = C.locator('[data-scan-mark="2"] [data-scan-h="se"]');
+  const bb = await grip.boundingBox();
+  await C.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+  await C.mouse.down();
+  await C.mouse.move(bb.x + bb.width / 2 + 25, bb.y + bb.height / 2 + 25, { steps: 4 });
+  await C.mouse.up();
+  const after = await C.evaluate(() => scan.rows[2].box.slice());
+  t.ok(after[2] > box0[2] && after[3] > box0[3], '모서리를 끌면 상자가 커진다');
+  t.eq([after[0], after[1]], [box0[0], box0[1]], '오른쪽 아래를 끌면 왼쪽 위는 그대로');
+  t.noErrors(C);
 }

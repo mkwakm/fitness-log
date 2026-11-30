@@ -1167,6 +1167,15 @@ body.has-dock main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   font-size: 0.8rem; line-height: 1.4; padding: 0 4px; height: fit-content;
 }
 .scan-mark.on { border-color: var(--chart-2); }
+.scan-mark { touch-action: none; }
+.scan-h {
+  position: absolute; width: 22px; height: 22px; border: 2px solid var(--accent);
+  background: var(--bg); border-radius: 50%; opacity: 0.9;
+}
+.scan-h-nw { left: -11px; top: -11px; }
+.scan-h-ne { right: -11px; top: -11px; }
+.scan-h-sw { left: -11px; bottom: -11px; }
+.scan-h-se { right: -11px; bottom: -11px; }
 .scan-rows { display: grid; gap: 4px; }
 .scan-row {
   display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px; gap: 6px 8px;

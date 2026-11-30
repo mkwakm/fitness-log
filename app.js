@@ -2145,7 +2145,7 @@ function renderScan() {
   if (!scan) return;
   const named = scan.rows.filter((r) => r.name.trim()).length;
   $('#scanMarks').innerHTML = scan.rows.map((r, i) =>
-    `<span class="scan-mark${scanOpen === i ? ' on' : ''}" style="left:${r.box[0] * 100}%;top:${r.box[1] * 100}%;width:${r.box[2] * 100}%;height:${r.box[3] * 100}%">${i + 1}</span>`).join('');
+    `<span class="scan-mark${scanOpen === i ? ' on' : ''}" data-scan-mark="${i}" style="left:${r.box[0] * 100}%;top:${r.box[1] * 100}%;width:${r.box[2] * 100}%;height:${r.box[3] * 100}%">${i + 1}${SCAN_GRIPS}</span>`).join('');
   const el = document.activeElement;
   if (!(el && el.tagName === 'INPUT' && $('#scanRows').contains(el))) {   // 치는 중이면 줄은 건드리지 않는다
     $('#scanRows').innerHTML = scan.rows.map(scanRowHtml).join('');
@@ -2213,6 +2213,101 @@ function scanSetName(i, name) {
   scanOpen = null;
   renderScan();
 }
+
+// 검출기가 놓친 반찬은 사진을 톡 쳐서 더한다 (C안). 기본 상자는 짧은 변의 35%,
+// 이미 있는 상자와 겹치면 안 겹칠 때까지 줄인다(최소 15%). 사진 밖으로 나가면 안으로 민다.
+const SCAN_TAP = 0.35, SCAN_TAP_MIN = 0.15, SCAN_MIN_BOX = 0.05;
+// 네 모서리 손잡이 (상자를 키우고 줄인다)
+const SCAN_GRIPS = ['nw', 'ne', 'sw', 'se'].map((h) => `<i class="scan-h scan-h-${h}" data-scan-h="${h}"></i>`).join('');
+
+function scanClampBox(b) {
+  let [x, y, w, h] = b;
+  w = Math.min(1, Math.max(SCAN_MIN_BOX, w));
+  h = Math.min(1, Math.max(SCAN_MIN_BOX, h));
+  x = Math.min(1 - w, Math.max(0, x));
+  y = Math.min(1 - h, Math.max(0, y));
+  return [x, y, w, h];
+}
+function scanOverlap(a, b) {
+  return !(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]);
+}
+
+async function scanTap(nx, ny) {
+  if (!scan) return;
+  const img = $('#scanImg');
+  const iw = img?.naturalWidth || 0, ih = img?.naturalHeight || 0;
+  const short = iw && ih ? Math.min(iw, ih) : 0;
+  let box = null;
+  for (let f = SCAN_TAP; f >= SCAN_TAP_MIN - 1e-6; f -= 0.05) {
+    const w = short ? (short * f) / iw : f, h = short ? (short * f) / ih : f;
+    box = scanClampBox([nx - w / 2, ny - h / 2, w, h]);
+    if (!scan.rows.some((r) => scanOverlap(r.box, box))) break;
+  }
+  const row = { id: uid(), box, name: '', amount: '', kcal: null, protein: null, cands: [], busy: true };
+  scan.rows.push(row);
+  renderScan();
+  await scanRecognize(row);
+}
+
+$('#scanImg').addEventListener('click', (e) => {
+  if (!scan || scanDrag) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  scanTap((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+});
+
+// 상자 고치기: 네 모서리 손잡이로 키우고 줄이고, 가운데를 끌면 옮긴다.
+// 끄는 동안은 #scanMarks를 다시 그리지 않는다 (다시 그리면 손가락을 잡아 둔 요소가 사라진다).
+let scanDrag = null;   // { i, mode, sx, sy, box, rect, moved }
+$('#scanMarks').addEventListener('pointerdown', (e) => {
+  const mark = e.target.closest('[data-scan-mark]');
+  if (!mark || !scan) return;
+  const rect = $('#scanImg').getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const i = Number(mark.dataset.scanMark);
+  if (!scan.rows[i]) return;
+  scanDrag = { i, mode: e.target.closest('[data-scan-h]')?.dataset.scanH ?? 'move', sx: e.clientX, sy: e.clientY, box: scan.rows[i].box.slice(), rect, moved: false };
+  mark.setPointerCapture?.(e.pointerId);
+  e.preventDefault();
+});
+$('#scanMarks').addEventListener('pointermove', (e) => {
+  const d = scanDrag;
+  if (!d || !scan?.rows[d.i]) return;
+  const dx = (e.clientX - d.sx) / d.rect.width, dy = (e.clientY - d.sy) / d.rect.height;
+  if (Math.abs(dx) > 0.004 || Math.abs(dy) > 0.004) d.moved = true;
+  let box;
+  if (d.mode === 'move') {
+    box = scanClampBox([d.box[0] + dx, d.box[1] + dy, d.box[2], d.box[3]]);
+  } else {
+    // 모서리를 끌면 반대쪽 모서리는 그 자리에 있어야 한다 (끌린 모서리만 움직인다)
+    const left = d.mode === 'nw' || d.mode === 'sw';
+    const top = d.mode === 'nw' || d.mode === 'ne';
+    const fx = left ? d.box[0] + d.box[2] : d.box[0];
+    const fy = top ? d.box[1] + d.box[3] : d.box[1];
+    const mx = Math.min(1, Math.max(0, (left ? d.box[0] : d.box[0] + d.box[2]) + dx));
+    const my = Math.min(1, Math.max(0, (top ? d.box[1] : d.box[1] + d.box[3]) + dy));
+    let [x, y, w, h] = [Math.min(fx, mx), Math.min(fy, my), Math.abs(fx - mx), Math.abs(fy - my)];
+    if (w < SCAN_MIN_BOX) { w = SCAN_MIN_BOX; x = Math.min(x, 1 - w); }
+    if (h < SCAN_MIN_BOX) { h = SCAN_MIN_BOX; y = Math.min(y, 1 - h); }
+    box = [x, y, w, h];
+  }
+  scan.rows[d.i].box = box;
+  const mark = $(`[data-scan-mark="${d.i}"]`);
+  if (mark) {
+    mark.style.left = `${box[0] * 100}%`; mark.style.top = `${box[1] * 100}%`;
+    mark.style.width = `${box[2] * 100}%`; mark.style.height = `${box[3] * 100}%`;
+  }
+});
+$('#scanMarks').addEventListener('pointerup', () => {
+  const d = scanDrag;
+  scanDrag = null;
+  if (!d || !d.moved || !scan?.rows[d.i]) return;
+  const row = scan.rows[d.i];        // 상자가 달라졌으니 그 자리를 다시 알아본다
+  row.busy = true;
+  renderScan();
+  scanRecognize(row);
+});
+$('#scanMarks').addEventListener('pointercancel', () => { scanDrag = null; });
 
 $('#scanClose').addEventListener('click', () => closeScan());
 $('#scanBody').addEventListener('click', (e) => {
