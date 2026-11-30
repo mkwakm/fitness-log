@@ -1169,13 +1169,13 @@ body.has-dock main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .scan-mark.on { border-color: var(--chart-2); }
 .scan-mark { touch-action: none; }
 .scan-h {
-  position: absolute; width: 22px; height: 22px; border: 2px solid var(--accent);
-  background: var(--bg); border-radius: 50%; opacity: 0.9;
+  position: absolute; width: 18px; height: 18px; border: 2px solid var(--accent);
+  background: var(--bg); border-radius: 50%; opacity: 0.75;
 }
-.scan-h-nw { left: -11px; top: -11px; }
-.scan-h-ne { right: -11px; top: -11px; }
-.scan-h-sw { left: -11px; bottom: -11px; }
-.scan-h-se { right: -11px; bottom: -11px; }
+.scan-h-nw { left: -9px; top: -9px; }
+.scan-h-ne { right: -9px; top: -9px; }
+.scan-h-sw { left: -9px; bottom: -9px; }
+.scan-h-se { right: -9px; bottom: -9px; }
 .scan-rows { display: grid; gap: 4px; }
 .scan-row {
   display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px; gap: 6px 8px;
@@ -1188,8 +1188,9 @@ body.has-dock main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 }
 .scan-name.unknown { color: var(--muted); border-style: dashed; }
 .scan-row > .del { grid-area: 1 / 3; }
-.scan-amount { grid-area: 2 / 2; }
-.scan-kcal { grid-area: 2 / 3; width: 100%; text-align: right; }
+.scan-fields { grid-area: 2 / 2 / 3 / 4; display: flex; gap: 6px; }
+.scan-amount { flex: 1 1 auto; min-width: 0; }
+.scan-kcal { flex: 0 0 96px; text-align: right; }
 .scan-edit { grid-area: 3 / 1 / 4 / 4; display: grid; gap: 6px; }
 .scan-edit .row { display: flex; gap: 6px; }
 .scan-edit .scan-type { flex: 1; min-width: 0; }

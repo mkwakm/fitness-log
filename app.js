@@ -2132,8 +2132,10 @@ function scanRowHtml(r, i) {
     <span class="scan-no">${i + 1}</span>
     <button type="button" class="scan-name${name ? '' : ' unknown'}" data-scan-name="${i}">${r.busy ? '보는 중…' : (name ? esc(name) : '? 직접 적기')}</button>
     <button type="button" class="del" data-scan-del="${i}" aria-label="${i + 1}번 빼기">✕</button>
-    <input class="scan-amount" data-scan-amount="${i}" value="${esc(r.amount)}" placeholder="양" aria-label="${i + 1}번 양">
-    <input class="scan-kcal" type="number" inputmode="numeric" min="0" data-scan-kcal="${i}" value="${r.kcal ?? ''}" placeholder="kcal" aria-label="${i + 1}번 칼로리">
+    <span class="scan-fields">
+      <input class="scan-amount" data-scan-amount="${i}" value="${esc(r.amount)}" placeholder="양" aria-label="${i + 1}번 양">
+      <input class="scan-kcal" type="number" inputmode="numeric" min="0" data-scan-kcal="${i}" value="${r.kcal ?? ''}" placeholder="kcal" aria-label="${i + 1}번 칼로리">
+    </span>
     ${scanOpen === i ? `<div class="scan-edit">
       ${r.cands.length ? `<div class="chips">${r.cands.map((n, j) => `<button type="button" class="chip" data-scan-cand="${i}|${j}">${esc(n)}</button>`).join('')}</div>` : ''}
       <span class="row"><input class="scan-type" data-scan-type="${i}" value="${esc(name)}" placeholder="음식 이름" aria-label="${i + 1}번 이름"><button type="button" data-scan-done="${i}">확인</button></span>
