@@ -276,6 +276,16 @@ async function recognize(photoId, skip = []) {
   return rankFoods(v, examples, await loadHead(), skip);
 }
 
+// 사진의 한 조각(잘라 낸 blob)으로 이름을 정한다. 벡터는 저장하지 않는다 — 넣을 때 learnCrop이 저장한다
+async function recognizeBlob(blob, skip = []) {
+  const v = await (await loadVision()).embed(blob);
+  if (!v) return { auto: null, cands: [] };
+  const vecs = await allVectors();
+  const examples = [];
+  labeledCrops().forEach((name, key) => { if (vecs.has(key)) examples.push({ name, v: vecs.get(key) }); });
+  return rankFoods(v, examples, await loadHead(), skip);
+}
+
 // 모델을 처음 받았거나 다른 기기에서 사진을 가져왔으면, 이름이 붙은 지난 사진들도 배운다
 let backlogRunning = false;
 async function learnBacklog() {

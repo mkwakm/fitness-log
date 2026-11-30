@@ -68,5 +68,15 @@ export default async function (t) {
   await page.evaluate(() => openExSheet('벤치프레스'));
   const s = await audit();
   t.eq(s.small, [], '운동 상세: 40px 미만 버튼 없음');
+  await page.evaluate(() => closeExSheet());
+  // 식판 검토 화면: 상자 넷이면 좁은 화면에서 줄이 넘치기 쉽다
+  await page.evaluate(() => startScan('p1', [0, 1, 2, 3].map((i) => ({ x: 0.05 + (i % 2) * 0.45, y: 0.05 + Math.floor(i / 2) * 0.45, w: 0.4, h: 0.4 }))));
+  await page.evaluate(() => { scan.rows[0].name = '제육볶음'; scan.rows[0].amount = '1인분'; scan.rows[0].kcal = 420; renderScan(); });
+  const sc = await audit();
+  t.eq(sc.tiny, [], '검토 화면: 16px 미만 입력칸 없음');
+  t.eq(sc.small, [], '검토 화면: 40px 미만 버튼 없음');
+  const scanOver = await page.evaluate(() => $('#scanBody').scrollWidth - $('#scanBody').clientWidth);
+  t.ok(scanOver <= 0, `검토 화면 375px 가로 스크롤 없음${scanOver > 0 ? ` (${scanOver}px 넘침)` : ''}`);
+  await page.evaluate(() => closeScan());
   t.noErrors(page);
 }

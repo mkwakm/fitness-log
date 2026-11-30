@@ -100,6 +100,30 @@ async function dataUrlToBlob(url) {
   return (await fetch(url)).blob();
 }
 
+// 사진 속 상자만 잘라 낸다. box = 사진 기준 [x, y, w, h](0~1), margin만큼 넉넉히 (학습 때와 같은 비율).
+// 사진 밖은 자른다. 분류기가 이 모양(음식만 딱 자른 사진)으로 배웠다.
+async function cropPhoto(photoId, box, margin = 0.1) {
+  const blob = await photoTx('readonly', (st) => st.get(photoId));
+  if (!blob) throw new Error('이 기기에 없는 사진');
+  const bmp = await createImageBitmap(blob);
+  try {
+    const [bx, by, bw, bh] = box;
+    const pw = Math.max(1, Math.round(bw * (1 + margin) * bmp.width));
+    const ph = Math.max(1, Math.round(bh * (1 + margin) * bmp.height));
+    let l = Math.round((bx + bw / 2) * bmp.width - pw / 2);
+    let t = Math.round((by + bh / 2) * bmp.height - ph / 2);
+    const r = Math.min(bmp.width, l + pw), b = Math.min(bmp.height, t + ph);   // 자르고 나서 안으로 (먼저 밀면 상자가 커진다)
+    l = Math.max(0, l); t = Math.max(0, t);
+    const w = Math.max(1, r - l), h = Math.max(1, b - t);
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(bmp, l, t, w, h, 0, 0, w, h);
+    return await new Promise((res, rej) => c.toBlob((bl) => (bl ? res(bl) : rej(new Error('자르기 실패'))), 'image/jpeg', 0.9));
+  } finally {
+    bmp.close?.();
+  }
+}
+
 // 지금 기록에서 쓰는 사진만 모은다 (지웠다 남은 것까지 싸지 않게)
 function usedPhotoIds() {
   const ids = new Set();

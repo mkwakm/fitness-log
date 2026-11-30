@@ -341,6 +341,20 @@
   </div>
 
   <!-- 다른 날로 옮기기: 운동 카드·식단 하나·달력의 하루치 운동 -->
+  <!-- 사진에서 찾은 음식 검토하기: "넣기"를 누를 때까지 기록을 건드리지 않는다.
+       #moveSheet 앞에 둔다 — .sheet는 z-index가 같아서 뒤에 있는 게 위에 뜬다 -->
+  <div id="scanSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="scanTitle">
+    <div class="sheet-head">
+      <h2 id="scanTitle">사진에서 찾은 음식</h2>
+      <button class="del" id="scanClose" aria-label="닫기">✕</button>
+    </div>
+    <div class="sheet-body" id="scanBody">
+      <div class="scan-pic"><img id="scanImg" alt="" draggable="false"><div id="scanMarks"></div></div>
+      <div class="scan-rows" id="scanRows"></div>
+      <button type="button" class="primary scan-add" id="scanAdd">넣기</button>
+    </div>
+  </div>
+
   <div id="moveSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="moveTitle">
     <div class="sheet-head">
       <h2 id="moveTitle">다른 날로 옮기기</h2>

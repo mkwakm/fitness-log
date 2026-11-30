@@ -1417,6 +1417,7 @@ function render() {
   renderFocusBtn();
   renderSafety();
   if (focusOn) renderFocus();
+  if (scan) renderScan();             // 열어 둔 검토 화면도 같이 갱신 (되돌리기·날짜가 바뀌어도 맞게)
   if (exSheetName) renderExSheet();   // 열어 둔 상세도 같이 갱신 (안 하면 방금 적은 세트가 안 보인다)
   if (!$('#weightSheet').hidden) renderBodyPanel();   // 되돌리기·동기화로 바뀌어도 맞게
 }
@@ -2049,6 +2050,7 @@ window.addEventListener('popstate', () => {
   else if (top === 'onboard') closeOnboard(true);
   else if (top === 'pick') closePicker(true);
   else if (top === 'plate') closePlates(true);
+  else if (top === 'scan') closeScan(true);
   else if (top === 'move') closeMove(true);
   else if (top === 'ex') closeExSheet(true);
   else if (top === 'focus') closeFocus(true);
@@ -2067,6 +2069,193 @@ function closeExSheet(fromPop = false) {
   $('#exSheet').hidden = true;
   layerClosed('ex', fromPop);
 }
+
+// ---------- 사진에서 찾은 음식 검토하기 ----------
+// 식판·상차림 사진 한 장에 음식이 여럿이면, 바로 넣지 않고 여기서 고쳐 한 번에 넣는다.
+// 넣기 전에는 기록을 건드리지 않는다. 날짜는 **열 때의 날짜**를 쓴다(스와이프로 날짜가 바뀌는 앱이다).
+let scan = null;        // { photo, date, rows: [{ id, box: [x,y,w,h], name, amount, kcal, protein, cands, busy }] }
+let scanOpen = null;    // 이름을 고르는 중인 줄 번호
+let scanUrl = null;     // 검토 화면 사진 URL (fillPhotos는 부를 때마다 모든 URL을 지운다 — 따로 둔다)
+
+async function startScan(photoId, boxes) {
+  scan = {
+    photo: photoId,
+    date: currentDate,
+    rows: boxes.map((b) => ({
+      id: uid(), box: [b.x, b.y, b.w, b.h], name: '', amount: '', kcal: null, protein: null, cands: [], busy: true,
+    })),
+  };
+  scanOpen = null;
+  openScan();
+  for (const row of scan.rows) await scanRecognize(row);
+}
+
+// 상자 하나를 잘라 이름을 정한다. 못 알아보면 이름 없는 줄로 남는다(사람이 적는다).
+async function scanRecognize(row) {
+  const photo = scan?.photo;
+  try {
+    const blob = await cropPhoto(photo, row.box);
+    const res = await recognizeBlob(blob);
+    if (!scan || scan.photo !== photo || !scan.rows.includes(row)) return;
+    row.cands = res.cands;
+    if (res.auto) {
+      const m = mealFromPhoto(res.auto, photo);
+      row.name = m.name; row.amount = m.amount; row.kcal = m.kcal; row.protein = m.protein;
+    }
+  } catch { /* 모델을 못 받거나 사진이 없으면 이름을 직접 적는다 */ }
+  if (scan && scan.rows.includes(row)) { row.busy = false; renderScan(); }
+}
+
+function openScan() {
+  $('#scanSheet').hidden = false;
+  layerOpened('scan');
+  renderScan();
+  fillScanPhoto();
+}
+function closeScan(fromPop = false) {
+  if ($('#scanSheet').hidden) return;
+  $('#scanSheet').hidden = true;
+  scan = null;
+  scanOpen = null;
+  releaseScanUrl();
+  $('#scanImg').removeAttribute('src');
+  layerClosed('scan', fromPop);
+}
+function releaseScanUrl() {
+  if (scanUrl) URL.revokeObjectURL(scanUrl);
+  scanUrl = null;
+}
+
+function scanRowHtml(r, i) {
+  const name = r.name.trim();
+  return `<div class="scan-row" data-scan-row="${i}">
+    <span class="scan-no">${i + 1}</span>
+    <button type="button" class="scan-name${name ? '' : ' unknown'}" data-scan-name="${i}">${r.busy ? '보는 중…' : (name ? esc(name) : '? 직접 적기')}</button>
+    <button type="button" class="del" data-scan-del="${i}" aria-label="${i + 1}번 빼기">✕</button>
+    <input class="scan-amount" data-scan-amount="${i}" value="${esc(r.amount)}" placeholder="양" aria-label="${i + 1}번 양">
+    <input class="scan-kcal" type="number" inputmode="numeric" min="0" data-scan-kcal="${i}" value="${r.kcal ?? ''}" placeholder="kcal" aria-label="${i + 1}번 칼로리">
+    ${scanOpen === i ? `<div class="scan-edit">
+      ${r.cands.length ? `<div class="chips">${r.cands.map((n, j) => `<button type="button" class="chip" data-scan-cand="${i}|${j}">${esc(n)}</button>`).join('')}</div>` : ''}
+      <span class="row"><input class="scan-type" data-scan-type="${i}" value="${esc(name)}" placeholder="음식 이름" aria-label="${i + 1}번 이름"><button type="button" data-scan-done="${i}">확인</button></span>
+    </div>` : ''}
+  </div>`;
+}
+
+function renderScan() {
+  if (!scan) return;
+  const named = scan.rows.filter((r) => r.name.trim()).length;
+  $('#scanMarks').innerHTML = scan.rows.map((r, i) =>
+    `<span class="scan-mark${scanOpen === i ? ' on' : ''}" style="left:${r.box[0] * 100}%;top:${r.box[1] * 100}%;width:${r.box[2] * 100}%;height:${r.box[3] * 100}%">${i + 1}</span>`).join('');
+  const el = document.activeElement;
+  if (!(el && el.tagName === 'INPUT' && $('#scanRows').contains(el))) {   // 치는 중이면 줄은 건드리지 않는다
+    $('#scanRows').innerHTML = scan.rows.map(scanRowHtml).join('');
+  }
+  const add = $('#scanAdd');
+  add.disabled = !named;
+  add.textContent = named ? `${named}가지 넣기` : '이름을 적어 주세요';
+}
+
+// 사진은 IndexedDB에 있어서 창을 열고 나서 채운다 (식단 목록 URL과 따로 — fillPhotos는 부를 때마다 전부 지운다)
+async function fillScanPhoto() {
+  const photo = scan?.photo;
+  if (!photo) return;
+  try {
+    const url = await getPhotoUrl(photo);
+    if (!url) return;
+    if (scan?.photo !== photo) { URL.revokeObjectURL(url); return; }
+    releaseScanUrl();
+    scanUrl = url;
+    $('#scanImg').src = url;
+  } catch { /* 이 기기에 없는 사진 */ }
+}
+
+// 이름이 있는 줄만 기록에 넣는다. 되돌리기는 한 번으로 전부 되돌아간다.
+function scanCommit() {
+  if (!scan) return;
+  const rows = scan.rows.filter((r) => r.name.trim());
+  if (!rows.length) return;
+  const photo = scan.photo, date = scan.date;
+  pushUndo(`사진에서 ${rows.length}가지 넣었어요`);
+  const d = day(date);
+  const added = [];
+  rows.forEach((r) => {
+    const name = r.name.trim();
+    const base = mealFromPhoto(name, photo);          // 늘 먹던 양 → 1인분, 칼로리는 표에서
+    const amount = r.amount.trim() || base.amount;
+    const est = estimateKcal(name, amount);
+    const m = {
+      ...base, id: r.id, amount, box: r.box,
+      kcal: r.kcal ?? (est ? est.kcal : base.kcal),
+      protein: r.protein ?? (est ? est.protein : base.protein),
+    };
+    d.meals.push(m);
+    added.push(m);
+  });
+  save();
+  if (pendingPhoto === photo) resetMealForm();
+  closeScan();
+  render();
+  added.forEach((m) => { if (typeof learnCrop === 'function') learnCrop(photo, m.id, m.box); });
+}
+
+// 이름을 정하면 양·칼로리도 그 음식 기준으로 채운다
+function scanSetName(i, name) {
+  const r = scan?.rows[i];
+  if (!r) return;
+  r.name = String(name).trim();
+  if (r.name) {
+    const m = mealFromPhoto(r.name, scan.photo);
+    r.amount = r.amount.trim() || m.amount;
+    const est = estimateKcal(r.name, r.amount);
+    r.kcal = est ? est.kcal : m.kcal;
+    r.protein = est ? est.protein : m.protein;
+  }
+  scanOpen = null;
+  renderScan();
+}
+
+$('#scanClose').addEventListener('click', () => closeScan());
+$('#scanBody').addEventListener('click', (e) => {
+  const t = e.target.closest('button');
+  if (!t || !scan) return;
+  const ds = t.dataset;
+  if (t.id === 'scanAdd') return scanCommit();
+  if (ds.scanDel != null) {
+    scan.rows.splice(Number(ds.scanDel), 1);
+    scanOpen = null;
+    if (!scan.rows.length) return closeScan();
+    return renderScan();
+  }
+  if (ds.scanName != null) {
+    scanOpen = scanOpen === Number(ds.scanName) ? null : Number(ds.scanName);
+    return renderScan();
+  }
+  if (ds.scanCand) {
+    const [i, j] = ds.scanCand.split('|').map(Number);
+    return scanSetName(i, scan.rows[i]?.cands[j] ?? '');
+  }
+  if (ds.scanDone != null) {
+    const i = Number(ds.scanDone);
+    return scanSetName(i, $(`[data-scan-type="${i}"]`)?.value ?? '');
+  }
+});
+$('#scanBody').addEventListener('input', (e) => {
+  const ds = e.target.dataset;
+  const at = Number(ds.scanAmount ?? ds.scanKcal ?? -1);
+  const r = scan?.rows[at];
+  if (!r) return;
+  if (ds.scanAmount != null) {
+    r.amount = e.target.value;
+    const est = r.name.trim() ? estimateKcal(r.name.trim(), r.amount) : null;
+    if (est) {
+      r.kcal = est.kcal; r.protein = est.protein;
+      const box = $(`[data-scan-kcal="${at}"]`);
+      if (box) box.value = est.kcal ?? '';
+    }
+  } else if (ds.scanKcal != null) {
+    r.kcal = e.target.value === '' ? null : nonNeg(e.target.value);
+  }
+});
 
 // ---------- 다른 날로 옮기기 ----------
 // 사용자: "다른 날짜로 옮기는 기능을 만들어야 한다". 앱을 열어 둔 채 날이 바뀌어 오늘 운동이 어제로 들어간 일이 있었다.
@@ -2357,6 +2546,7 @@ const HELP = [
   ['식단은 선택이에요', `식단은 안 적어도 운동 기록과 통계는 그대로 돌아가요. 적고 싶은 날만 적으세요.
     <br>가장 빠른 길은 <b>사진으로 기록하기</b>예요. 이름을 비워 두고 사진을 고르면 무슨 음식인지 알아서 찾아 넣어요.
     <br>사진은 이 기기 밖으로 나가지 않아요. 처음 한 번만 AI 모델(약 50MB)을 받아요.
+    <br>식판·상차림처럼 음식이 여럿인 사진은 <b>찾은 음식 목록</b>이 먼저 떠요. 틀린 줄은 이름을 눌러 고치고 ✕로 빼고, 빠진 반찬은 사진을 톡 치면 더해져요. <b>넣기</b>를 눌러야 기록에 들어가요.
     <br>양은 사진으로 알 수 없어서 <b>지난번 먹은 양</b>으로 넣어요. 다르면 숫자만 고치면 돼요.
     <br>음식 이름은 몇 글자만 쳐도 아래에 후보가 떠요(자주 먹은 음식이 위, '가ㅈ'처럼 치는 중이어도). 누르면 지난번 양까지 채워져요.
     <br>지난 식단을 그대로 가져오려면 <b>기록</b> 탭 달력에서 그 날을 누르고 <b>↩ 오늘 식단으로 불러오기</b>.
@@ -4686,6 +4876,7 @@ document.addEventListener('keydown', (e) => {
   else if (layers.at(-1) === 'onboard') closeOnboard();
   else if (layers.at(-1) === 'pick') closePicker();
   else if (layers.at(-1) === 'plate') closePlates();
+  else if (layers.at(-1) === 'scan') closeScan();
   else if (layers.at(-1) === 'move') closeMove();
   else if (layers.at(-1) === 'ex') closeExSheet();
   else if (layers.at(-1) === 'focus') closeFocus();
