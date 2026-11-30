@@ -98,6 +98,52 @@ def logistic_l1_train(X, f, ltrb, pos, iters=10, lr=1.0, wd=1e-3, pos_weight=1.0
     return W[:, :d].copy(), W[:, d].copy()
 
 
+def mlp_train(X, f, ltrb, pos, weight, hidden=128, epochs=24, batch=4096, lr=3e-3, seed=0, reg=1e-5):
+    """384 → hidden → 5 두 층. 선형으로는 상자가 헐거워서(칸마다 네 변까지를 꽤 다르게 본다) 한 층 더 둔다.
+    foodness는 가중 BCE, ltrb는 양성 칸에서만 smooth-L1. → (W1[D, H], b1[H], W2[5, H], b2[5])"""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    n, d = X.shape
+    W1 = (rng.standard_normal((d, hidden)) * np.sqrt(2 / d)).astype(np.float32)
+    b1 = np.zeros(hidden, np.float32)
+    W2 = np.zeros((5, hidden), np.float32)
+    b2 = np.zeros(5, np.float32)
+    ms = [np.zeros_like(v) for v in (W1, b1, W2, b2)]
+    vs = [np.zeros_like(v) for v in (W1, b1, W2, b2)]
+    step = 0
+    wsum = weight.sum()
+    for ep in range(epochs):
+        order = rng.permutation(n)
+        loss_sum, seen = 0.0, 0
+        for i in range(0, n, batch):
+            idx = order[i:i + batch]
+            x, y, t, m, w = X[idx], f[idx], ltrb[idx], pos[idx], weight[idx]
+            h = x @ W1 + b1
+            a = np.maximum(h, 0)
+            z = a @ W2.T + b2
+            p = 1 / (1 + np.exp(-np.clip(z[:, 0], -30, 30)))
+            gz = np.zeros_like(z)
+            gz[:, 0] = (p - y) * w / max(1e-6, w.sum())              # 가중 BCE
+            loss_sum += float(np.sum(w * -(y * np.log(p + 1e-7) + (1 - y) * np.log(1 - p + 1e-7))))
+            seen += float(w.sum())
+            npos = max(1, int(m.sum()))
+            r = z[:, 1:] - t
+            g = np.clip(r, -1, 1) / npos                             # smooth-L1 (|r|>1이면 기울기 1)
+            g[~m] = 0
+            gz[:, 1:] = g
+            gA = gz @ W2
+            gA[h <= 0] = 0
+            grads = [x.T @ gA + reg * W1, gA.sum(0), gz.T @ a + reg * W2, gz.sum(0)]
+            step += 1
+            for k, (prm, gr) in enumerate(zip((W1, b1, W2, b2), grads)):
+                ms[k] = 0.9 * ms[k] + 0.1 * gr
+                vs[k] = 0.999 * vs[k] + 0.001 * gr * gr
+                prm -= lr * (ms[k] / (1 - 0.9 ** step)) / (np.sqrt(vs[k] / (1 - 0.999 ** step)) + 1e-8)
+        if ep % 4 == 0 or ep == epochs - 1:
+            log(f'  {ep + 1}/{epochs} 에폭 · foodness 손실 {loss_sum / max(1e-6, seen):.4f}')
+    return W1, b1, W2, b2
+
+
 # ---------- 홀드아웃 채점 (학습에 안 쓴 조각으로 새로 합성한다) ----------
 def iou(a, b):
     w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
@@ -108,10 +154,12 @@ def iou(a, b):
     return i / (a[2] * a[3] + b[2] * b[3] - i)
 
 
-def decode(feat, W, b, mean, foodness, grid=GRID):
-    """detect.js의 decodeBoxes와 같은 계산 (numpy로)."""
+def decode(feat, W, b, mean, foodness, grid=GRID, W1=None, b1=None):
+    """detect.js의 decodeBoxes와 같은 계산 (numpy로). W1이 있으면 두 층."""
     import numpy as np
     q = unit(feat, mean)
+    if W1 is not None:
+        q = np.maximum(q @ W1 + b1, 0)
     z = q @ W[0] + b[0]
     p = 1 / (1 + np.exp(-np.clip(z, -30, 30)))
     out = []
@@ -187,12 +235,12 @@ def match(found, truth, thr):
     return hit
 
 
-def score(hold, W, b, mean, foodness=0.5, iou_nms=0.4, max_area=0.8):
+def score(hold, W, b, mean, foodness=0.5, iou_nms=0.4, max_area=0.8, W1=None, b1=None):
     """재현율·정밀도 (배치별로도). 느슨한 겹침(0.3)도 함께 — 자리가 문제인지 찾기가 문제인지 보려고."""
     from collections import defaultdict
     tot = defaultdict(lambda: [0, 0, 0, 0])     # 배치 → [맞은 수, 진짜 수, 찾은 수, 느슨하게 맞은 수]
     for feat, truth, lay in hold:
-        found = [f for f in nms(decode(feat, W, b, mean, foodness), iou_nms) if f[2] * f[3] <= max_area][:8]
+        found = [f for f in nms(decode(feat, W, b, mean, foodness, W1=W1, b1=b1), iou_nms) if f[2] * f[3] <= max_area][:8]
         hit = match(found, truth, IOU_HIT)
         loose = match(found, truth, 0.3)
         for key in ('전체', lay):
@@ -214,7 +262,7 @@ def report(tot):
     return (hit / truth if truth else 0)
 
 
-def train(out_path=OUT, parts=0, hold_n=HOLD_N):
+def train(out_path=OUT, parts=0, hold_n=HOLD_N, mode='both'):
     import numpy as np
     d = load_parts(parts)
     X = d['X'].astype(np.float32)
@@ -237,50 +285,70 @@ def train(out_path=OUT, parts=0, hold_n=HOLD_N):
         if nneg > 0:
             weight[rows[~pos[rows]]] = (GRID * GRID - npos) / nneg
     log(f'음성 칸 가중치 평균 {weight[~pos].mean():.1f} (표본에서 버린 몫)')
-    t0 = time.time()
-    W, b = logistic_l1_train(Xu, f, ltrb, pos, weight=weight)
-    log(f'학습 {time.time() - t0:.0f}초')
+
+    cands = []
+    if mode in ('linear', 'both'):
+        t0 = time.time()
+        W, b = logistic_l1_train(Xu, f, ltrb, pos, weight=weight)
+        log(f'1층 학습 {time.time() - t0:.0f}초')
+        cands.append(('1층', W, b, None, None))
+    if mode in ('mlp', 'both'):
+        t0 = time.time()
+        W1, b1, W2, b2 = mlp_train(Xu, f, ltrb, pos, weight)
+        log(f'2층 학습 {time.time() - t0:.0f}초')
+        cands.append(('2층', W2, b2, W1, b1))
     del Xu, ltrb
 
-    log(f'\n채점용 사진 {hold_n}장 합성 (학습에 안 쓴 조각으로)')
+    log('')
+    log(f'채점용 사진 {hold_n}장 합성 (학습에 안 쓴 조각으로)')
     hold = holdout_boxes(hold_n)
     best = None
-    for fo in (0.3, 0.4, 0.5, 0.6):
-        for iu in (0.3, 0.45, 0.6):
-            tot = score(hold, W, b, mean, foodness=fo, iou_nms=iu)
-            log('')
-            log(f'foodness {fo} · iou {iu}')
-            bu = report(tot)
-            allr = tot['전체'][0] / max(1, tot['전체'][1])
-            allp = tot['전체'][0] / max(1, tot['전체'][2])
-            f1 = 2 * allr * allp / max(1e-6, allr + allp)
-            if not best or f1 > best[0]:
-                best = (f1, fo, bu, iu)
+    for (name, W, b, W1, b1) in cands:
+        for fo in (0.3, 0.4, 0.5, 0.6):
+            for iu in (0.3, 0.45, 0.6):
+                tot = score(hold, W, b, mean, foodness=fo, iou_nms=iu, W1=W1, b1=b1)
+                log('')
+                log(f'{name} · foodness {fo} · iou {iu}')
+                bu = report(tot)
+                allr = tot['전체'][0] / max(1, tot['전체'][1])
+                allp = tot['전체'][0] / max(1, tot['전체'][2])
+                f1 = 2 * allr * allp / max(1e-6, allr + allp)
+                if not best or f1 > best[0]:
+                    best = (f1, fo, bu, iu, name, W, b, W1, b1)
+    f1, fo, bu, iu, name, W, b, W1, b1 = best
     log('')
-    log(f'가장 나은 foodness {best[1]} · iou {best[3]} (F1 {best[0]:.2f}, butted 재현율 {best[2]:.0%})')
+    log(f'가장 나은 것: {name} · foodness {fo} · iou {iu} (F1 {f1:.2f}, butted 재현율 {bu:.0%})')
 
     head = {
-        'model': MODEL_ID, 'input': SIZE, 'patch': PATCH, 'dim': int(W.shape[1]),
+        'model': MODEL_ID, 'input': SIZE, 'patch': PATCH, 'dim': int(mean.shape[0]),
         'trained': time.strftime('%Y-%m-%d'),
         'images': int(len(np.unique(d['img']))),
-        'foodness': best[1],
-        'iou': best[3],
+        'foodness': fo, 'iou': iu,
         'mean': [round(float(v), 5) for v in mean],
         'W': base64.b64encode(np.ascontiguousarray(W, dtype='<f4').tobytes()).decode(),
         'b': [round(float(v), 5) for v in b],
     }
+    if W1 is not None:                      # 두 층이면 첫 층도 (W는 두 번째 층 5×hidden)
+        head['hidden'] = int(W1.shape[1])
+        head['W1'] = base64.b64encode(np.ascontiguousarray(W1, dtype='<f4').tobytes()).decode()
+        head['b1'] = [round(float(v), 5) for v in b1]
     with open(out_path, 'w', encoding='utf-8') as fp:
         json.dump(head, fp, ensure_ascii=False, separators=(',', ':'))
-    log(f'\n→ {out_path} ({os.path.getsize(out_path) / 1e6:.2f}MB)')
-    if best[2] < 0.6:
-        log('⚠️ butted(테두리 없이 맞붙은 반찬) 재현율이 0.6 미만입니다 — 2층 MLP나 B안을 봐야 합니다.')
+    log('')
+    log(f'→ {out_path} ({os.path.getsize(out_path) / 1e6:.2f}MB)')
+    if bu < 0.6:
+        log('⚠️ butted(테두리 없이 맞붙은 반찬) 재현율이 0.6 미만입니다 — 데이터를 더 쌓거나 B안을 봐야 합니다.')
 
 
 def selftest():
     import numpy as np
     h = json.load(open(OUT, encoding='utf-8'))
     W = np.frombuffer(base64.b64decode(h['W']), '<f4')
-    assert W.size == 5 * h['dim'], W.size
+    gdim = h.get('hidden', h['dim'])
+    assert W.size == 5 * gdim, W.size
+    if 'hidden' in h:
+        W1 = np.frombuffer(base64.b64decode(h['W1']), '<f4')
+        assert W1.size == h['dim'] * h['hidden'] and len(h['b1']) == h['hidden']
     assert len(h['b']) == 5 and len(h['mean']) == h['dim']
     assert h['model'] == MODEL_ID and h['input'] == SIZE and h['patch'] == PATCH
     assert os.path.getsize(OUT) < 1_000_000, os.path.getsize(OUT)
@@ -293,5 +361,6 @@ if __name__ == '__main__':
     ap.add_argument('--out', default=OUT)
     ap.add_argument('--parts', type=int, default=0, help='앞에서 이만큼의 part만 쓴다 (빨리 시험할 때)')
     ap.add_argument('--hold', type=int, default=HOLD_N, help='채점용 합성 장수')
+    ap.add_argument('--mode', choices=['linear', 'mlp', 'both'], default='both', help='1층·2층·둘 다 해 보고 나은 쪽')
     a = ap.parse_args()
-    selftest() if a.step == 'selftest' else train(a.out, a.parts, a.hold)
+    selftest() if a.step == 'selftest' else train(a.out, a.parts, a.hold, a.mode)

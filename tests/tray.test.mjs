@@ -152,6 +152,19 @@ export default async function (t) {
     return [out.length, b.x * 32, b.y * 32, b.w * 32, b.h * 32];
   }), [1, 5.5, 13.5, 8, 8], '음식인 칸은 칸 중심(9.5, 17.5)에서 네 변까지로 상자가 된다');
 
+  // 두 층 머리(hidden)도 같은 길로 푼다 — 파이썬 학습이 2층을 고를 수 있다
+  t.eq(await D.evaluate(() => {
+    const dim = 4, hid = 3;
+    const W1 = new Float32Array([1, 0, 0,  0, 1, 0,  0, 0, 1,  0, 0, 0]);   // dim × hidden
+    const W = new Float32Array(5 * hid); W[0] = 20;                          // foodness = 첫 번째 은닉값
+    for (let c = 1; c < 5; c++) W[c * hid] = 4;
+    const feat = new Float32Array(4 * 4 * dim);
+    feat[(2 * 4 + 1) * dim] = 1;                                             // (1, 2) 칸만
+    const head = { dim, gdim: hid, hidden: hid, W1, b1: [0, 0, 0], W, b: [-10, 0, 0, 0, 0], mean: new Float32Array(dim) };
+    const out = decodeBoxes(feat, head, 4);
+    return [out.length, out[0] ? Math.round(out[0].w * 4) : 0];
+  }), [1, 8], '두 층 머리도 상자를 낸다 (relu 뒤 같은 계산)');
+
   // 상자가 1개면 지금의 한 장짜리 흐름 그대로
   const E = await t.open({ init: { fn: fake, arg: { detect: [[0.1, 0.1, 0.5, 0.5]] } } });
   await tab(E, 'meals');

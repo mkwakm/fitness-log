@@ -20,10 +20,18 @@ async function loadDetectHead() {
     const h = await (await fetch(DETECT.url)).json();
     const dim = Number(h?.dim);
     if (h?.input !== DETECT.input || !dim || !Array.isArray(h.mean) || h.mean.length !== dim || !Array.isArray(h.b)) return null;
-    const raw = Uint8Array.from(atob(h.W), (c) => c.charCodeAt(0));
-    const W = new Float32Array(raw.buffer);
-    if (W.length !== 5 * dim) return null;                // 0번 줄 = foodness, 1~4번 = ltrb
-    detectHead = { dim, W, b: h.b, mean: Float32Array.from(h.mean), labels: 5 };
+    const f32 = (b64) => new Float32Array(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+    const hidden = Number(h.hidden) || 0;                 // 두 층이면 첫 층의 폭
+    const gdim = hidden || dim;
+    const W = f32(h.W);
+    if (W.length !== 5 * gdim) return null;               // 0번 줄 = foodness, 1~4번 = ltrb
+    let W1 = null;
+    if (hidden) {
+      if (!h.W1 || !Array.isArray(h.b1) || h.b1.length !== hidden) return null;
+      W1 = f32(h.W1);
+      if (W1.length !== dim * hidden) return null;
+    }
+    detectHead = { dim, gdim, hidden, W, b: h.b, W1, b1: h.b1, mean: Float32Array.from(h.mean) };
     // 학습이 홀드아웃으로 고른 기준값이 적혀 있으면 그걸 쓴다 (DETECT의 기본값은 머리가 없을 때용)
     if (typeof h.foodness === 'number') DETECT.foodness = h.foodness;
     if (typeof h.iou === 'number') DETECT.iou = h.iou;
@@ -39,10 +47,11 @@ function letterbox(w, h, size) {
 
 // 칸 특징 → 상자 목록 (레터박스 정사각형 기준 0~1)
 function decodeBoxes(feat, head, grid) {
-  const d = head.dim, out = [], q = new Float32Array(d);
+  const d = head.dim, gd = head.gdim ?? d, out = [];
+  const q = new Float32Array(d), g = head.W1 ? new Float32Array(gd) : q;
   const row = (c) => {
     let s = head.b[c] || 0;
-    for (let k = 0; k < d; k++) s += head.W[c * d + k] * q[k];
+    for (let k = 0; k < gd; k++) s += head.W[c * gd + k] * g[k];
     return s;
   };
   for (let i = 0; i < grid * grid; i++) {
@@ -50,6 +59,16 @@ function decodeBoxes(feat, head, grid) {
     for (let k = 0; k < d; k++) { q[k] = feat[i * d + k] - head.mean[k]; n += q[k] * q[k]; }
     n = Math.sqrt(n);
     if (n > 0) for (let k = 0; k < d; k++) q[k] /= n;     // 학습 때와 같은 unit(x, mean)
+    if (head.W1) {                                        // 두 층: g = relu(W1ᵀq + b1), W1은 (dim × hidden)
+      for (let j = 0; j < gd; j++) g[j] = head.b1[j];
+      for (let k = 0; k < d; k++) {
+        const v = q[k];
+        if (v === 0) continue;
+        const off = k * gd;
+        for (let j = 0; j < gd; j++) g[j] += v * head.W1[off + j];
+      }
+      for (let j = 0; j < gd; j++) if (g[j] < 0) g[j] = 0;
+    }
     const score = 1 / (1 + Math.exp(-row(0)));
     if (!(score > DETECT.foodness)) continue;
     const v = [row(1), row(2), row(3), row(4)].map((x) => Math.max(0, x));   // 칸 중심에서 왼·위·오른·아래
