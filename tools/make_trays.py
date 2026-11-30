@@ -23,6 +23,7 @@ GRID = 32
 MEAN = (0.485, 0.456, 0.406)
 STD = (0.229, 0.224, 0.225)
 PER_IMAGE = 128                                    # 장당 남길 칸 수 (양성 전부 + 나머지 무작위)
+TRAIN_FRAC = 0.9                                   # 앞 90%의 조각만 학습에 쓴다 (뒤 10%는 채점용 — 같은 원본 사진이 양쪽에 들어가지 않게)
 CHUNK = 500                                        # 이만큼 모으면 part 파일로 떨군다
 # 배치 비율: 테두리 없이 맞붙은 반찬(butted)이 제일 어렵고 제일 흔하다
 LAYOUTS = ['butted'] * 8 + ['tray'] * 5 + ['table'] * 5 + ['single'] * 4 + ['overlap'] * 4 + ['empty'] * 1
@@ -346,6 +347,8 @@ def parts_done(out_dir):
 def make(n, seed, out_dir=OUT_DIR, preview=0, preview_dir=None):
     import numpy as np
     pieces = load_pieces()
+    if not preview:
+        pieces = pieces[:int(len(pieces) * TRAIN_FRAC)]      # 뒤 10%는 채점용으로 남긴다
     log(f'조각 {len(pieces)}개 (74번 사진 + 상자)')
     if not pieces:
         sys.exit('tools/aihub/f74/img 와 labels_val.zip 이 필요해요 (fetch_food74.py)')
