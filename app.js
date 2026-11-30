@@ -1042,6 +1042,12 @@ let undoSnapshot = null;
 let undoTimer = null;
 // 사진은 되돌리기로 살릴 수 없으니 바로 지우지 않고, 되돌릴 수 없게 된 뒤에 지운다.
 let photosToDrop = [];
+// 식판 사진은 여러 식단 줄이 나눠 갖는다 — 한 줄을 지웠다고 사진을 버리면 남은 줄의 사진이 사라진다
+function photoStillUsed(photoId, exceptMealId) {
+  if (!photoId) return false;
+  return Object.values(state.days).some((d) => (d.meals || []).some((m) => m.photo === photoId && m.id !== exceptMealId)
+    || (Array.isArray(d.bodyPhotos) ? d.bodyPhotos : []).some((p) => p?.id === photoId));
+}
 function dropPhotosNow() {
   photosToDrop.forEach((id) => deletePhoto(id));
   photosToDrop = [];
@@ -4837,7 +4843,7 @@ document.addEventListener('click', (e) => {
     pushUndo(`'${meal?.name ?? '기록'}' 삭제함`);
     day().meals = day().meals.filter((m) => m.id !== ds.delMeal);
     markDeleted(ds.delMeal);
-    if (meal?.photo) photosToDrop.push(meal.photo);   // 되돌리기 시간이 지나면 지운다
+    if (meal?.photo && !photoStillUsed(meal.photo, ds.delMeal)) photosToDrop.push(meal.photo);   // 되돌리기 시간이 지나면 지운다
   } else if (ds.delWorkout) {
     const w = findWorkout(ds.delWorkout);
     if (!w || !confirm('이 운동을 삭제할까요?')) return;

@@ -54,8 +54,24 @@ async function visionTx(mode, fn) {
 async function putVector(photoId, v) {
   await visionTx('readwrite', (st) => st.put({ m: VISION_MODEL, v }, photoId));
 }
-async function dropVector(photoId) {
-  try { await visionTx('readwrite', (st) => st.delete(photoId)); } catch { /* 없으면 그만 */ }
+// 사진 하나로 배운 것을 모두 지운다: 사진 통째로(`사진id`)와 그 사진 속 상자들(`사진id#줄id`)
+async function dropVectors(prefix) {
+  try {
+    const db = await visionDb();
+    await new Promise((resolve, reject) => {
+      try {
+        const req = db.transaction(VISION_STORE, 'readwrite').objectStore(VISION_STORE).openCursor();
+        req.onsuccess = () => {
+          const c = req.result;
+          if (!c) return resolve();
+          const k = String(c.key);
+          if (k === prefix || k.startsWith(prefix + '#')) c.delete();
+          c.continue();
+        };
+        req.onerror = () => reject(req.error);
+      } catch (err) { reject(err); }
+    });
+  } catch { /* 없으면 그만 */ }
 }
 // 지금 모델로 만든 벡터만 (모델을 바꾸면 옛 벡터는 견줄 수 없다)
 async function allVectors() {
@@ -173,6 +189,25 @@ function labeledPhotos() {
   return byPhoto;
 }
 
+// 배울 거리를 모은다: "사진(또는 사진 속 상자) → 이름".
+// 상자가 있는 줄은 그 상자만 잘라 배우므로 키가 `사진id#줄id`(learnCrop이 그 키로 저장한다).
+// 상자 없는 줄이 다른 줄과 사진을 나눠 가지면 사진 통째로는 어느 음식도 아니라서 건너뛴다.
+function labeledCrops() {
+  const rows = [];
+  Object.keys(state.days).sort().forEach((date) => (state.days[date].meals || []).forEach((m) => {
+    if (m.photo && foodName(m.name)) rows.push(m);
+  }));
+  const count = new Map();
+  rows.forEach((m) => count.set(m.photo, (count.get(m.photo) || 0) + 1));
+  const out = new Map();
+  rows.forEach((m) => {
+    const name = String(m.name).trim();
+    if (Array.isArray(m.box) && m.box.length === 4) out.set(`${m.photo}#${m.id}`, name);
+    else if (count.get(m.photo) < 2) out.set(m.photo, name);
+  });
+  return out;
+}
+
 // 사진 벡터 v → { auto: 이름|null, cands: [이름…] (최대 3) }
 // examples: [{ name, v }] (내 사진), head: 기본 분류기. skip: 빼고 볼 이름(방금 틀렸다고 한 것)
 function rankFoods(v, examples, head, skip = []) {
@@ -235,8 +270,8 @@ async function recognize(photoId, skip = []) {
   if (!v) return { auto: null, cands: [] };
   const vecs = await allVectors();
   const examples = [];
-  labeledPhotos().forEach((name, id) => {
-    if (id !== photoId && vecs.has(id)) examples.push({ name, v: vecs.get(id) });
+  labeledCrops().forEach((name, key) => {
+    if (key !== photoId && !key.startsWith(photoId + '#') && vecs.has(key)) examples.push({ name, v: vecs.get(key) });
   });
   return rankFoods(v, examples, await loadHead(), skip);
 }
@@ -248,7 +283,8 @@ async function learnBacklog() {
   backlogRunning = true;
   try {
     const have = await allVectors();
-    const todo = [...labeledPhotos().keys()].filter((id) => !have.has(id)).slice(-VISION.backlog);
+    // 상자로 배우는 줄(`사진id#줄id`)은 넣을 때 배운다 — 여기선 사진 통째인 것만
+    const todo = [...labeledCrops().keys()].filter((id) => !id.includes('#') && !have.has(id)).slice(-VISION.backlog);
     for (const id of todo) {
       try { await photoVector(id); } catch { /* 이 기기에 없는 사진 */ }
     }

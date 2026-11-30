@@ -54,6 +54,10 @@ function numFields(o, keys) {
   return out;
 }
 // id는 data-… 속성에 그대로 들어간다 — 앱이 만드는 id(uid: 영문·숫자)에 없는 글자는 바꾼다 (양쪽 기기가 똑같이 바꾸니 합치기엔 지장 없다)
+// 사진 속 음식 상자 [x, y, w, h] (사진 기준 0~1). 모양이 다르면 키를 빼서 화면·크롭이 안 깨지게
+function okBox(b) {
+  return Array.isArray(b) && b.length === 4 && b.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1);
+}
 function safeId(id) {
   return String(id).replace(/[^\w-]/g, '_');
 }
@@ -71,7 +75,7 @@ function safeDay(d) {
   return {
     ...numFields(d, ['weight', 'fat', 'muscle', 'waist', 'water', 'sessionMin', 'sessionStart', 'updatedAt']),
     meals: Array.isArray(d.meals) ? d.meals.filter((x) => x && typeof x === 'object' && x.id)
-      .map((x) => ({ ...numFields(x, ['kcal', 'protein']), id: safeId(x.id), name: str(x.name), ...('type' in x ? { type: str(x.type) } : {}), ...('amount' in x ? { amount: str(x.amount) } : {}) })) : [],
+      .map((x) => ({ ...numFields(x, ['kcal', 'protein']), id: safeId(x.id), name: str(x.name), ...('type' in x ? { type: str(x.type) } : {}), ...('amount' in x ? { amount: str(x.amount) } : {}), ...('box' in x && !okBox(x.box) ? { box: undefined } : {}) })) : [],
     // 세트 목록 안의 null 하나가 모든 탭을 멈추게 했다(새로고침해도 그대로) — 객체가 아닌 세트는 버린다
     workouts: Array.isArray(d.workouts) ? d.workouts.filter((x) => x && typeof x === 'object' && x.id && Array.isArray(x.sets))
       .map((x) => ({ ...numFields(x, ['rest', 'minutes']), id: safeId(x.id), name: str(x.name), sets: x.sets.filter((s) => s && typeof s === 'object').map(safeSet) })) : [],

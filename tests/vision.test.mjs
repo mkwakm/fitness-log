@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from './lib.mjs';
 
-function fake(arg) {
+export function fake(arg) {
   const vecOf = (r, g, b) => {
     const k = Math.round(r * 4) * 25 + Math.round(g * 4) * 5 + Math.round(b * 4);
     const v = new Float32Array(768).fill(0.05);
@@ -46,9 +46,9 @@ function fake(arg) {
   }
 }
 
-const RED = [220, 10, 10], BLUE = [10, 10, 220], GREEN = [10, 200, 10], YELLOW = [220, 220, 10], GRAY = [128, 128, 128];
+export const RED = [220, 10, 10], BLUE = [10, 10, 220], GREEN = [10, 200, 10], YELLOW = [220, 220, 10], GRAY = [128, 128, 128];
 
-async function img(page, left, right = left) {
+export async function img(page, left, right = left) {
   const b64 = await page.evaluate(([l, r]) => {
     const c = document.createElement('canvas'); c.width = 400; c.height = 300;
     const g = c.getContext('2d');
@@ -60,13 +60,13 @@ async function img(page, left, right = left) {
 }
 const until = (p, m) => p.waitForFunction((m) => (visionState?.mode ?? null) === m, m, { timeout: 5000 }).then(() => true, () => false);
 const meals = (p) => p.evaluate(() => day().meals.map((m) => ({ name: m.name, amount: m.amount, kcal: m.kcal, photo: m.photo })));
-const vectors = (p) => p.evaluate(async () => [...(await allVectors()).keys()]);
+export const vectors = (p) => p.evaluate(async () => [...(await allVectors()).keys()]);
 // waitForFunction은 promise를 기다려 주지 않아서(promise 자체가 참으로 보인다) 직접 몇 번 물어본다
-async function untilVectors(p, ok, ms = 3000) {
+export async function untilVectors(p, ok, ms = 3000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(p, 100)) if (ok(await vectors(p))) return true;
   return false;
 }
-async function pickPhoto(p, left, right) {
+export async function pickPhoto(p, left, right) {
   await p.setInputFiles('#mealPhoto', await img(p, left, right));
 }
 async function addNamed(p, name, amount = '') {
