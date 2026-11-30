@@ -148,10 +148,51 @@ def load_model():
     return ort.InferenceSession(path, providers=['CPUExecutionProvider'])
 
 
-def prep(data):
+def crop_box(im, cx, cy, bw, bh, margin=0.1):
+    """YOLO 비율 좌표(가운데·크기)로 자른다. margin만큼 넓게 잡고 사진 밖은 잘라 낸다."""
+    w, h = im.size
+    bwp, bhp = max(1, round(bw * (1 + margin) * w)), max(1, round(bh * (1 + margin) * h))
+    l, t = round(cx * w - bwp / 2), round(cy * h - bhp / 2)
+    r, b = min(w, l + bwp), min(h, t + bhp)      # 자르고 나서 사진 안으로 (먼저 밀면 상자가 커진다)
+    l, t = max(0, l), max(0, t)
+    if r - l < 2 or b - t < 2:            # 상자가 사진 밖이거나 점만 하면 사진 그대로
+        return im
+    return im.crop((l, t, r, b))
+
+
+def read_boxes(zip_path):
+    """labels_val.zip → {'<코드>/<파일이름>': (cx, cy, bw, bh)}. 음식은 class 1(0은 접시), 여럿이면 가장 큰 것."""
+    out = {}
+    with zipfile.ZipFile(zip_path) as z:
+        for n in z.namelist():
+            if not n.lower().endswith('.txt') or n.count('/') < 1:
+                continue
+            parts = n.rstrip('/').split('/')
+            best = None
+            for line in z.read(n).decode('utf-8', 'replace').splitlines():
+                f = line.split()
+                if len(f) < 5 or f[0] != '1':
+                    continue
+                try:
+                    cx, cy, bw, bh = (float(v) for v in f[1:5])
+                except ValueError:
+                    continue
+                if bw <= 0 or bh <= 0 or not (0 <= cx <= 1 and 0 <= cy <= 1):
+                    continue
+                if best is None or bw * bh > best[2] * best[3]:
+                    best = (cx, cy, bw, bh)
+            if best:
+                out[parts[-2] + '/' + os.path.splitext(parts[-1])[0]] = best
+    log(f'상자를 적어 둔 사진 {len(out)}장')
+    return out
+
+
+def prep(data, box=None):
     import numpy as np
     from PIL import Image
     im = Image.open(io.BytesIO(data)).convert('RGB')
+    if box:                               # 음식 상자만 잘라 쓴다 (스캔할 때와 같은 모양으로 배운다)
+        im = crop_box(im, *box)
     w, h = im.size
     s = 256 / min(w, h)
     im = im.resize((max(1, round(w * s)), max(1, round(h * s))), Image.BICUBIC)
@@ -161,7 +202,7 @@ def prep(data):
     return a.transpose(2, 0, 1)
 
 
-def embed_all(sess, items, cache_path):
+def embed_all(sess, items, cache_path, box_of=None):
     """items: [(label, 읽기 함수)] → (N, 768). 중간에 끊겨도 다시 돌리면 이어서 (cache)."""
     import numpy as np
     done = {}
@@ -175,7 +216,7 @@ def embed_all(sess, items, cache_path):
         batch, keys = [], []
         for k, read in todo[i:i + 16]:
             try:
-                batch.append(prep(read()))
+                batch.append(prep(read(), box_of.get(k) if box_of else None))
                 keys.append(k)
             except Exception as e:          # 깨진 사진은 건너뛴다
                 log('  건너뜀:', k, e)
@@ -222,11 +263,12 @@ def unit(X, mean):
     return Z / np.linalg.norm(Z, axis=1, keepdims=True)
 
 
-def add_f74(by_label, src, extra):
+def add_f74(by_label, src, extra, box_table=None, box_of=None):
     """tools/fetch_food74.py가 담아 둔 400종 사진을 같은 바구니에 넣는다 (폴더 이름이 음식 코드)."""
     table_path = os.path.join(os.path.dirname(extra.rstrip('/\\')), 'foods74.json')
     with open(table_path, encoding='utf-8') as f:
         table = json.load(f)
+    prefix = 'f74b/' if box_table is not None else 'f74/'
     added = set()
     for code in sorted(os.listdir(extra)):
         info = table.get(code)
@@ -237,7 +279,11 @@ def add_f74(by_label, src, extra):
             continue
         folder = os.path.join(extra, code)
         for fn in sorted(os.listdir(folder)):
-            key = 'f74/' + code + '/' + fn                 # 캐시 키 (zip 이름과 안 겹치게)
+            key = prefix + code + '/' + fn                 # 캐시 키 (zip 이름과 안 겹치게)
+            if box_table is not None:
+                bx = box_table.get(code + '/' + os.path.splitext(fn)[0])
+                if bx:
+                    box_of[key] = bx                        # 상자가 없는 사진은 지금처럼 가운데로 자른다
             by_label[label].append(key)
             src[key] = os.path.join(folder, fn)             # 글자면 파일에서 읽는다
         added.add(label)
@@ -253,7 +299,7 @@ def cached_keys(cache_path):
         return [str(k) for k in z['keys']]
 
 
-def train(zip_path, per_class, out=OUT, seed=0, extra=None):
+def train(zip_path, per_class, out=OUT, seed=0, extra=None, boxes=None):
     import numpy as np
     by_label, src = defaultdict(list), {}
     if os.path.exists(zip_path):
@@ -280,8 +326,9 @@ def train(zip_path, per_class, out=OUT, seed=0, extra=None):
                 by_label[label].append(name)
                 src[name] = None                     # 캐시에만 있다 (다시 읽을 일이 없다)
         log(f'kfood.zip이 없어 캐시에 저장된 사진 {len(keys)}장으로 학습해요')
+    box_of = {}
     if extra:
-        add_f74(by_label, src, extra)
+        add_f74(by_label, src, extra, read_boxes(boxes) if boxes else None, box_of)
     least = min(20, per_class)
     labels = sorted(l for l, v in by_label.items() if len(v) >= least)
     log(f'음식 {len(labels)}가지 (사진 {least}장 미만은 뺌)')
@@ -303,11 +350,12 @@ def train(zip_path, per_class, out=OUT, seed=0, extra=None):
             return lambda: (_ for _ in ()).throw(RuntimeError(f'{n}: 원본이 없어요 (kfood.zip을 다시 받아야 합니다)'))
         return (lambda: open(s, 'rb').read()) if isinstance(s, str) else (lambda: s.read(n))
     vecs = {}
+    f74cache = 'f74b-emb.npz' if boxes else 'f74-emb.npz'   # 상자로 자른 벡터는 가운데로 자른 것과 섞으면 안 된다
     for cache, names in (('kfood-emb.npz', [n for _, n in items if not isinstance(src[n], str)]),
-                         ('f74-emb.npz', [n for _, n in items if isinstance(src[n], str)])):
+                         (f74cache, [n for _, n in items if isinstance(src[n], str)])):
         if names:
             log(f'── {cache}: 사진 {len(names)}장 ──')
-            vecs.update(embed_all(sess, [(n, loader(n)) for n in names], os.path.join(WORK, cache)))
+            vecs.update(embed_all(sess, [(n, loader(n)) for n in names], os.path.join(WORK, cache), box_of))
     rows = [(l, n) for (l, n), _ in items if n in vecs]
     X = np.stack([vecs[n] for _, n in rows])
     y = np.array([labels.index(l) for l, _ in rows])
@@ -332,6 +380,7 @@ def train(zip_path, per_class, out=OUT, seed=0, extra=None):
     head = {
         'model': MODEL_ID,
         'source': 'AI Hub 한국 이미지(음식)' + (' + 음식 이미지 및 영양정보 텍스트' if extra else ''),
+        'crop': 'box' if boxes else 'center',
         'trained': time.strftime('%Y-%m-%d'),
         'images': int(len(y)),
         'valAccuracy': round(float(ok.mean()), 4),
@@ -354,13 +403,31 @@ def train(zip_path, per_class, out=OUT, seed=0, extra=None):
     log('다음: vision.js의 VISION_HEAD_URL을 \'food-vision.json\'으로, sw.js FILES에 food-vision.json 추가 → node tests/run.mjs')
 
 
+# ---------- 자체 검사 ----------
+def selftest():
+    """상자 자르기가 비율 → 픽셀, 여유, 사진 밖 처리를 맞게 하는지."""
+    from PIL import Image
+    im = Image.new('RGB', (200, 100))
+    assert crop_box(im, 0.5, 0.5, 0.5, 0.5, 0).size == (100, 50), crop_box(im, 0.5, 0.5, 0.5, 0.5, 0).size
+    assert crop_box(im, 0.5, 0.5, 0.5, 0.5, 0.1).size == (110, 55), crop_box(im, 0.5, 0.5, 0.5, 0.5, 0.1).size
+    assert crop_box(im, 0.05, 0.5, 0.2, 0.2, 0).size == (30, 20), crop_box(im, 0.05, 0.5, 0.2, 0.2, 0).size
+    log('자체 검사 통과')
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('step', choices=['download', 'train'])
+    ap.add_argument('step', choices=['download', 'train', 'selftest'])
     ap.add_argument('--zip', default=os.path.join(WORK, 'kfood.zip'), help='받아 둔 kfood.zip 경로')
     ap.add_argument('--per-class', type=int, default=300, help='음식마다 쓸 사진 수 (많을수록 정확하지만 오래 걸림)')
     ap.add_argument('--out', default=OUT, help='결과 파일 (기본: 저장소의 food-vision.json)')
+    ap.add_argument('--boxes', default=None,
+                    help='74번 라벨 zip(labels_val.zip). 켜면 음식 상자만 잘라 학습한다 (식판 스캔용)')
     ap.add_argument('--extra', nargs='?', const=os.path.join(WORK, 'f74', 'img'), default=None,
                     help='74번 데이터 사진 폴더도 함께 학습 (기본: tools/aihub/f74/img)')
     a = ap.parse_args()
-    download() if a.step == 'download' else train(a.zip, a.per_class, a.out, extra=a.extra)
+    if a.step == 'selftest':
+        selftest()
+    elif a.step == 'download':
+        download()
+    else:
+        train(a.zip, a.per_class, a.out, extra=a.extra, boxes=a.boxes)
