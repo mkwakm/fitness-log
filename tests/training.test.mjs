@@ -155,6 +155,8 @@ export default async function (t) {
 
   // ── 지난 날 운동 통째로 불러오기 ──
   await page.evaluate(() => document.activeElement.blur());
+  // 달력은 한 달치만 그린다 — 오늘이 1일이면 어제는 지난달이라 저절로 안 골린다. 그 날을 집어 준다.
+  await page.evaluate(() => { const d = shiftDate(todayStr(), -1); calMonth = d.slice(0, 7); calPick = d; renderCalendar(); });
   await page.locator('[data-copy-day]').first().click();
   t.ok(await page.evaluate(() => document.getElementById('workouts').classList.contains('active')), '불러오면 운동 탭으로');
   t.ok(await page.evaluate(() => day().workouts.every((w) => w.sets.every((s) => !s.done))), '불러온 세트는 완료 체크가 풀림');

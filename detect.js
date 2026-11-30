@@ -5,8 +5,8 @@
 const DETECT = {
   url: self.DETECT_HEAD_URL ?? 'food-detect.json',
   input: 448,          // 14px 조각 → 32×32 칸
-  foodness: 0.5,       // 이 값을 넘는 칸만 상자로
-  iou: 0.4,            // 이만큼 겹치면 같은 음식으로 보고 하나만
+  foodness: 0.3,       // 이 값을 넘는 칸만 상자로 (진짜 식판 사진으로 고름 — tools/score_trays.py)
+  iou: 0.3,            // 이만큼 겹치면 같은 음식으로 보고 평균 낸다
   max: 8,              // 한 사진에서 찾을 최대 가지 수
   maxArea: 0.8,        // 사진의 80%를 넘게 덮는 상자는 버린다 (식판 전체를 음식 하나로 잡는 흔한 실패)
 };
