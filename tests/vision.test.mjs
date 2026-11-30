@@ -30,6 +30,9 @@ export function fake(arg) {
       return va.map((x, i) => x + vb[i]);
     },
   };
+  // 검출기: 가짜 상자 목록([[x,y,w,h], …])이나 머리 URL. 둘 다 없으면 꺼 둔다(file://에서 fetch가 콘솔 에러를 낸다)
+  window.FAKE_DETECT = arg?.detect ?? null;
+  window.DETECT_HEAD_URL = arg?.detectHead ?? '';
   if (arg?.head) {
     // 기본 분류기: 초록 = 비빔밥, 노랑 = 된장찌개
     const rows = [vecOf(0.04, 0.78, 0.04), vecOf(0.86, 0.86, 0.04)].map((v) => {
@@ -58,7 +61,7 @@ export async function img(page, left, right = left) {
   }, [left.join(','), right.join(',')]);
   return { name: 'food.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') };
 }
-const until = (p, m) => p.waitForFunction((m) => (visionState?.mode ?? null) === m, m, { timeout: 5000 }).then(() => true, () => false);
+export const until = (p, m) => p.waitForFunction((m) => (visionState?.mode ?? null) === m, m, { timeout: 5000 }).then(() => true, () => false);
 const meals = (p) => p.evaluate(() => day().meals.map((m) => ({ name: m.name, amount: m.amount, kcal: m.kcal, photo: m.photo })));
 export const vectors = (p) => p.evaluate(async () => [...(await allVectors()).keys()]);
 // waitForFunction은 promise를 기다려 주지 않아서(promise 자체가 참으로 보인다) 직접 몇 번 물어본다

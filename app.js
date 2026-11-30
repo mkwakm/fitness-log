@@ -2151,8 +2151,9 @@ function renderScan() {
     $('#scanRows').innerHTML = scan.rows.map(scanRowHtml).join('');
   }
   const add = $('#scanAdd');
+  const busy = scan.rows.filter((r) => r.busy).length;
   add.disabled = !named;
-  add.textContent = named ? `${named}가지 넣기` : '이름을 적어 주세요';
+  add.textContent = named ? `${named}가지 넣기` : (busy ? `알아보는 중 ${scan.rows.length - busy}/${scan.rows.length}` : '이름을 적어 주세요');
 }
 
 // 사진은 IndexedDB에 있어서 창을 열고 나서 채운다 (식단 목록 URL과 따로 — fillPhotos는 부를 때마다 전부 지운다)

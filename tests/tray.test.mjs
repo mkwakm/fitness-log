@@ -2,7 +2,7 @@
 // 검토 화면(#scanSheet) · 톡 쳐서 넣기 · 넣은 줄의 크롭 배우기.
 // 가짜 엔진·사진 만들기는 vision.test.mjs와 같은 것을 쓴다 (실제 모델 50MB를 받지 않는다).
 import { tab } from './lib.mjs';
-import { fake, pickPhoto, untilVectors, vectors, RED } from './vision.test.mjs';
+import { fake, pickPhoto, until, untilVectors, vectors, RED } from './vision.test.mjs';
 
 export default async function (t) {
   // ── 한 사진을 여러 줄이 나눠 가질 때 ──
@@ -126,4 +126,50 @@ export default async function (t) {
   await D.evaluate((p) => deletePhoto(p), tray);
   t.eq(await vectors(D), [], '사진을 지우면 그 사진의 크롭 벡터도 전부 사라진다');
   t.noErrors(D);
+
+  // ── 검출기(detect.js): 좌표 환산 · 겹침 솎기 · 없을 때 ──
+  const lb = await D.evaluate(() => letterbox(300, 900, 448));
+  t.eq([Math.round(lb.dw * 1e4) / 1e4, lb.dh, Math.round(lb.scale * 1e6) / 1e6], [149.3333, 0, 0.497778], '긴 변을 맞추고 짧은 쪽에 여백');
+  t.eq(await D.evaluate(() => {
+    const b = unletterbox([{ x: 1 / 3, y: 0, w: 1 / 3, h: 1, score: 1 }], 300, 900, 448)[0];
+    return [Math.round(b.x * 1e6) / 1e6, b.y, Math.round(b.w * 1e6) / 1e6, b.h, b.score];
+  }), [0, 0, 1, 1, 1], '세로로 길쭉한 사진도 여백을 뺀 원본 좌표로 돌아온다');
+  t.eq(await D.evaluate(() => nmsBoxes([{ x: 0, y: 0, w: .5, h: .5, score: .9 }, { x: .02, y: .02, w: .5, h: .5, score: .8 }], 0.4).length), 1, '겹친 상자는 하나만');
+  t.eq(await D.evaluate(() => nmsBoxes([{ x: 0, y: 0, w: .3, h: .3, score: .9 }, { x: .5, y: .5, w: .3, h: .3, score: .8 }], 0.4).length), 2, '떨어진 상자는 둘 다');
+  t.eq(await D.evaluate(() => decodeBoxes(new Float32Array(32 * 32 * 384), { W: new Float32Array(5 * 384), b: [-99, 0, 0, 0, 0], dim: 384, mean: new Float32Array(384) }, 32).length), 0, '음식이 없으면 상자도 없다');
+  t.eq(await D.evaluate(() => {
+    const W = new Float32Array(5 * 384), mean = new Float32Array(384);
+    const feat = new Float32Array(32 * 32 * 384);
+    feat[(17 * 32 + 9) * 384] = 1;                      // (9, 17) 칸만 음식
+    W[0] = 20;                                          // foodness = 0번 줄
+    for (let c = 1; c < 5; c++) W[c * 384] = 4;         // 네 변까지 4칸
+    const out = decodeBoxes(feat, { W, b: [-10, 0, 0, 0, 0], dim: 384, mean }, 32);
+    const b = out[0];
+    return [out.length, b.x * 32, b.y * 32, b.w * 32, b.h * 32];
+  }), [1, 5.5, 13.5, 8, 8], '음식인 칸은 칸 중심(9.5, 17.5)에서 네 변까지로 상자가 된다');
+
+  // 상자가 1개면 지금의 한 장짜리 흐름 그대로
+  const E = await t.open({ init: { fn: fake, arg: { detect: [[0.1, 0.1, 0.5, 0.5]] } } });
+  await tab(E, 'meals');
+  await pickPhoto(E, RED);
+  await E.click('[data-vision="on"]');
+  t.ok(await until(E, 'new'), '상자가 하나면 지금의 한 장짜리 흐름 그대로');
+  t.ok(await E.locator('#scanSheet').isHidden(), '상자가 하나면 검토 화면이 안 뜬다');
+
+  // 상자가 둘 이상이면 검토 화면으로
+  const F = await t.open({ init: { fn: fake, arg: { detect: [[0.05, 0.05, 0.4, 0.4], [0.5, 0.5, 0.4, 0.4]] } } });
+  await tab(F, 'meals');
+  await pickPhoto(F, RED);
+  await F.click('[data-vision="on"]');
+  await F.waitForFunction(() => !$('#scanSheet').hidden);
+  t.eq(await F.locator('#scanSheet .scan-row').count(), 2, '상자가 둘이면 검토 화면이 열린다');
+  t.eq(await F.evaluate(() => day().meals.length), 0, '검출만으로는 기록에 안 넣는다');
+  t.eq(await F.evaluate(() => visionState), null, '폼의 결과 칸은 비운다 (검토 화면이 맡는다)');
+
+  // 머리가 없거나 깨져 있으면 조용히 한 장짜리로
+  const G = await t.open({ init: { fn: fake, arg: { detectHead: 'data:application/json,{"oops":1}' } } });
+  t.eq(await G.evaluate(() => detectBoxes('nope')), [], '검출기가 깨졌으면 빈 목록');
+  t.noErrors(G, '검출기 없음');
+  t.noErrors(F, '검출 → 검토 화면');
+  t.noErrors(E, '상자 하나');
 }

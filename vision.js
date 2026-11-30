@@ -125,14 +125,18 @@ function loadVision() {
     const model = await T.AutoModel.from_pretrained(VISION_MODEL, { dtype: 'q8', progress_callback });
     // 한 모델을 동시에 여러 번 돌리면 실패할 수 있어서 한 장씩 차례로 (사진을 연달아 넣을 때)
     let queue = Promise.resolve();
+    const once = (fn) => {        // 한 모델을 동시에 여러 번 돌리면 실패한다
+      const run = queue.then(fn);
+      queue = run.catch(() => {});
+      return run;
+    };
     visionEngine = {
       embed(blob) {
-        const run = queue.then(async () => {
-          const out = await model(await proc(await T.RawImage.fromBlob(blob)));
-          return poolDino(out.last_hidden_state);
-        });
-        queue = run.catch(() => {});
-        return run;
+        return once(async () => poolDino((await model(await proc(await T.RawImage.fromBlob(blob)))).last_hidden_state));
+      },
+      // 칸 특징을 그대로 쓴다 (detect.js가 448 레터박스로 만든 픽셀). 기본 전처리는 224로 줄여 칸이 16×16이 된다
+      run(px, size) {
+        return once(async () => (await model({ pixel_values: new T.Tensor('float32', px, [1, 3, size, size]) })).last_hidden_state);
       },
     };
     return visionEngine;
@@ -360,7 +364,7 @@ function renderVision() {
       <div class="vision-btns"><button type="button" class="primary" data-vision="on">받고 알아보기</button>
       <button type="button" data-vision="skip">직접 적을게요</button></div>`;
   } else if (s.mode === 'loading') {
-    box.innerHTML = `<p>${s.pct != null ? `AI 모델 받는 중… ${Math.round(s.pct * 100)}%` : '사진 보는 중…'}</p>`;
+    box.innerHTML = `<p>${s.pct != null ? `AI 모델 받는 중… ${Math.round(s.pct * 100)}%` : esc(s.note ?? '사진 보는 중…')}</p>`;
   } else if (s.mode === 'done') {
     const m = s.meal;
     box.innerHTML = `<p>✓ <strong>${esc(m.name)}</strong>(으)로 넣었어요 <span class="muted">${esc(m.amount)}${m.kcal ? ` · ${m.kcal} kcal` : ''}</span></p>
@@ -392,6 +396,14 @@ async function visionStart(photoId) {
   try {
     await loadVision();
     if (visionState?.photo !== photoId) return;
+    setVision({ mode: 'loading', photo: photoId, pct: null, note: '음식 찾는 중…' });
+    const boxes = await detectBoxes(photoId);            // 식판·상차림이면 음식이 여럿
+    if (visionState?.photo !== photoId || pendingPhoto !== photoId) return;
+    if (boxes.length >= 2) {
+      setVision(null);                                   // 폼의 결과 칸 대신 검토 화면이 맡는다
+      startScan(photoId, boxes);
+      return;
+    }
     setVision({ mode: 'loading', photo: photoId, pct: null });
     res = await recognize(photoId);
   } catch {

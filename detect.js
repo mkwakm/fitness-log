@@ -1,0 +1,136 @@
+// 식판·상차림 사진에서 음식 상자를 찾는다 (사진 한 장 → 음식 여럿).
+// 새 모델을 받지 않는다: vision.js가 쓰는 DINOv2-small을 448px로 한 번 더 돌려 32×32 칸 특징(384차원)을 얻고,
+// 그 위에 작은 선형 머리(food-detect.json, 1MB 미만)로 칸마다 "음식인가(foodness) · 네 변까지 거리(ltrb)"를 낸다.
+// 상자는 vision.js의 recognize 경로로 이름을 정하고, app.js의 검토 화면에서 사람이 고친다.
+const DETECT = {
+  url: self.DETECT_HEAD_URL ?? 'food-detect.json',
+  input: 448,          // 14px 조각 → 32×32 칸
+  foodness: 0.5,       // 이 값을 넘는 칸만 상자로
+  iou: 0.4,            // 이만큼 겹치면 같은 음식으로 보고 하나만
+  max: 8,              // 한 사진에서 찾을 최대 가지 수
+  maxArea: 0.8,        // 사진의 80%를 넘게 덮는 상자는 버린다 (식판 전체를 음식 하나로 잡는 흔한 실패)
+};
+
+let detectHead;        // undefined = 아직 안 읽음, null = 없음
+async function loadDetectHead() {
+  if (detectHead !== undefined) return detectHead;
+  detectHead = null;
+  if (!DETECT.url) return null;
+  try {
+    const h = await (await fetch(DETECT.url)).json();
+    const dim = Number(h?.dim);
+    if (h?.input !== DETECT.input || !dim || !Array.isArray(h.mean) || h.mean.length !== dim || !Array.isArray(h.b)) return null;
+    const raw = Uint8Array.from(atob(h.W), (c) => c.charCodeAt(0));
+    const W = new Float32Array(raw.buffer);
+    if (W.length !== 5 * dim) return null;                // 0번 줄 = foodness, 1~4번 = ltrb
+    detectHead = { dim, W, b: h.b, mean: Float32Array.from(h.mean), labels: 5 };
+  } catch { /* 없거나 깨졌으면 한 장짜리 흐름으로 (오프라인·옛 캐시에서 실제로 생긴다) */ }
+  return detectHead;
+}
+
+// 긴 변을 size에 맞추고 짧은 쪽 여백은 가운데로 (사진을 찌그러뜨리지 않는다)
+function letterbox(w, h, size) {
+  const scale = size / Math.max(w, h);
+  return { dw: (size - w * scale) / 2, dh: (size - h * scale) / 2, scale };
+}
+
+// 칸 특징 → 상자 목록 (레터박스 정사각형 기준 0~1)
+function decodeBoxes(feat, head, grid) {
+  const d = head.dim, out = [], q = new Float32Array(d);
+  const row = (c) => {
+    let s = head.b[c] || 0;
+    for (let k = 0; k < d; k++) s += head.W[c * d + k] * q[k];
+    return s;
+  };
+  for (let i = 0; i < grid * grid; i++) {
+    let n = 0;
+    for (let k = 0; k < d; k++) { q[k] = feat[i * d + k] - head.mean[k]; n += q[k] * q[k]; }
+    n = Math.sqrt(n);
+    if (n > 0) for (let k = 0; k < d; k++) q[k] /= n;     // 학습 때와 같은 unit(x, mean)
+    const score = 1 / (1 + Math.exp(-row(0)));
+    if (!(score > DETECT.foodness)) continue;
+    const v = [row(1), row(2), row(3), row(4)].map((x) => Math.max(0, x));   // 칸 중심에서 왼·위·오른·아래
+    const w = (v[0] + v[2]) / grid, h = (v[1] + v[3]) / grid;
+    if (!(w > 0) || !(h > 0)) continue;
+    out.push({ x: ((i % grid) + 0.5 - v[0]) / grid, y: (Math.floor(i / grid) + 0.5 - v[1]) / grid, w, h, score });
+  }
+  return out;
+}
+
+function iouOf(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  if (w <= 0 || h <= 0) return 0;
+  const i = w * h;
+  return i / (a.w * a.h + b.w * b.h - i);
+}
+
+// 겹치는 상자를 솎아 낸다 (점수 높은 것부터 — 한 음식에 칸이 여럿 걸린다)
+function nmsBoxes(boxes, iou) {
+  const out = [];
+  for (const b of [...boxes].sort((p, q) => q.score - p.score)) {
+    if (out.every((o) => iouOf(o, b) <= iou)) out.push(b);
+  }
+  return out;
+}
+
+// 레터박스 좌표 → 원본 사진 기준 0~1 (여백 밖으로 나간 부분은 자른다)
+function unletterbox(boxes, w, h, size) {
+  const lb = letterbox(w, h, size);
+  const iw = w * lb.scale, ih = h * lb.scale;
+  const cut = (v) => Math.max(0, Math.min(1, v));
+  return boxes.map((b) => {
+    const x = cut((b.x * size - lb.dw) / iw), y = cut((b.y * size - lb.dh) / ih);
+    const x2 = cut(((b.x + b.w) * size - lb.dw) / iw), y2 = cut(((b.y + b.h) * size - lb.dh) / ih);
+    return { x, y, w: Math.max(0, x2 - x), h: Math.max(0, y2 - y), score: b.score };
+  });
+}
+
+// 사진 → 448 레터박스 Float32 (transformers.js 기본 전처리를 쓰면 224로 줄이고 가운데를 잘라 칸이 16×16이 된다)
+function detectPixels(bmp, size) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgb(124,116,104)';                      // 여백은 ImageNet 평균색 (정규화하면 거의 0)
+  g.fillRect(0, 0, size, size);
+  const lb = letterbox(bmp.width, bmp.height, size);
+  g.drawImage(bmp, lb.dw, lb.dh, bmp.width * lb.scale, bmp.height * lb.scale);
+  const px = g.getImageData(0, 0, size, size).data;
+  const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+  const out = new Float32Array(3 * size * size);
+  for (let i = 0, n = size * size; i < n; i++) {
+    for (let ch = 0; ch < 3; ch++) out[ch * n + i] = (px[i * 4 + ch] / 255 - mean[ch]) / std[ch];
+  }
+  return out;
+}
+
+// 사진 하나에서 음식 상자들. 못 읽거나 깨졌으면 빈 목록(throw 금지 — 한 장짜리 흐름으로 되돌아간다).
+async function detectBoxes(photoId) {
+  if (self.FAKE_DETECT) {
+    return self.FAKE_DETECT.map((b) => (Array.isArray(b) ? { x: b[0], y: b[1], w: b[2], h: b[3], score: 1 } : b));
+  }
+  try {
+    const head = await loadDetectHead();
+    if (!head) return [];
+    const blob = await photoTx('readonly', (st) => st.get(photoId));
+    if (!blob) return [];
+    const bmp = await createImageBitmap(blob);
+    const size = DETECT.input;
+    const iw = bmp.width, ih = bmp.height;               // close하면 0이 된다 — 미리 적어 둔다
+    let hidden;
+    try {
+      hidden = await (await loadVision()).run?.(detectPixels(bmp, size), size);
+    } finally {
+      bmp.close?.();
+    }
+    if (!hidden?.dims) return [];
+    const [, n, d] = hidden.dims;                        // (1, 1 + grid², 384) — 맨 앞은 CLS
+    const grid = Math.round(Math.sqrt(n - 1));
+    if (d !== head.dim || grid * grid !== n - 1) return [];
+    const feat = hidden.data.subarray ? hidden.data.subarray(d) : hidden.data.slice(d);
+    const found = unletterbox(nmsBoxes(decodeBoxes(feat, head, grid), DETECT.iou), iw, ih, size);
+    return found.filter((b) => b.w * b.h <= DETECT.maxArea && b.w > 0 && b.h > 0).slice(0, DETECT.max);
+  } catch {
+    return [];
+  }
+}
