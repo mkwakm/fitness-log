@@ -60,15 +60,18 @@ async function dropVectors(prefix) {
     const db = await visionDb();
     await new Promise((resolve, reject) => {
       try {
-        const req = db.transaction(VISION_STORE, 'readwrite').objectStore(VISION_STORE).openCursor();
+        const tx = db.transaction(VISION_STORE, 'readwrite');
+        const req = tx.objectStore(VISION_STORE).openCursor();
         req.onsuccess = () => {
           const c = req.result;
-          if (!c) return resolve();
+          if (!c) return;
           const k = String(c.key);
           if (k === prefix || k.startsWith(prefix + '#')) c.delete();
           c.continue();
         };
         req.onerror = () => reject(req.error);
+        tx.oncomplete = () => resolve();        // 커서 끝이 아니라 **트랜잭션이 끝날 때** 끝난 것이다
+        tx.onerror = () => reject(tx.error);
       } catch (err) { reject(err); }
     });
   } catch { /* 없으면 그만 */ }
@@ -184,15 +187,6 @@ function dot(a, b) {
   return s;
 }
 
-// 식단 기록에서 "사진 → 이름"을 모은다. 같은 사진이 여러 번이면 나중 기록의 이름.
-function labeledPhotos() {
-  const byPhoto = new Map();
-  Object.keys(state.days).sort().forEach((date) => (state.days[date].meals || []).forEach((m) => {
-    if (m.photo && foodName(m.name)) byPhoto.set(m.photo, String(m.name).trim());
-  }));
-  return byPhoto;
-}
-
 // 배울 거리를 모은다: "사진(또는 사진 속 상자) → 이름".
 // 상자가 있는 줄은 그 상자만 잘라 배우므로 키가 `사진id#줄id`(learnCrop이 그 키로 저장한다).
 // 상자 없는 줄이 다른 줄과 사진을 나눠 가지면 사진 통째로는 어느 음식도 아니라서 건너뛴다.
@@ -297,15 +291,29 @@ async function learnBacklog() {
   backlogRunning = true;
   try {
     const have = await allVectors();
-    // 상자로 배우는 줄(`사진id#줄id`)은 넣을 때 배운다 — 여기선 사진 통째인 것만
-    const todo = [...labeledCrops().keys()].filter((id) => !id.includes('#') && !have.has(id)).slice(-VISION.backlog);
+    const boxes = cropBoxes();          // 식판 줄(`사진id#줄id`)은 그 상자만 잘라 배운다
+    const todo = [...labeledCrops().keys()].filter((id) => !have.has(id)).slice(-VISION.backlog);
     for (const id of todo) {
-      try { await photoVector(id); } catch { /* 이 기기에 없는 사진 */ }
+      try {
+        const at = boxes.get(id);
+        if (!at) { await photoVector(id); continue; }
+        const v = await visionEngine.embed(await cropPhoto(at[0], at[1]));
+        if (v) await putVector(id, v);
+      } catch { /* 이 기기에 없는 사진 */ }
     }
   } finally {
     backlogRunning = false;
   }
 }
+// `사진id#줄id` → [사진id, 상자]. 기록에만 남는 상자를 벡터로 되살릴 때 쓴다(learnBacklog).
+function cropBoxes() {
+  const out = new Map();
+  Object.keys(state.days).forEach((date) => (state.days[date].meals || []).forEach((m) => {
+    if (m.photo && Array.isArray(m.box) && m.box.length === 4) out.set(`${m.photo}#${m.id}`, [m.photo, m.box]);
+  }));
+  return out;
+}
+
 // 식판에서 넣은 줄은 그 상자만 배운다 — 사진 통째로 배우면 여러 음식이 한 음식으로 뭉개진다.
 // 키는 `사진id#줄id`(labeledCrops가 같은 키로 이름을 찾는다). learnPhoto처럼 기다리지 않고 부른다.
 function learnCrop(photoId, mealId, box) {
@@ -318,6 +326,7 @@ function learnCrop(photoId, mealId, box) {
 
 // 식단에 사진이 붙어 저장되면 그 사진을 배운다 (모델을 켜 둔 기기에서만)
 function learnPhoto(photoId) {
+  if (scannedPhotos.has(photoId)) return;   // 상자가 여럿이던 식판 사진은 통째로 안 배운다 (app.js)
   if (!photoId || !visionOn()) return;
   loadVision().then(async () => {
     if (!(await allVectors()).has(photoId)) await photoVector(photoId);
@@ -397,7 +406,8 @@ async function visionStart(photoId) {
     await loadVision();
     if (visionState?.photo !== photoId) return;
     setVision({ mode: 'loading', photo: photoId, pct: null, note: '음식 찾는 중…' });
-    const boxes = await detectBoxes(photoId);            // 식판·상차림이면 음식이 여럿
+    // detect.js가 안 읽힌 기기(옛 서비스워커 캐시)에서도 한 장짜리 흐름은 돌아야 한다
+    const boxes = typeof detectBoxes === 'function' ? await detectBoxes(photoId) : [];
     if (visionState?.photo !== photoId || pendingPhoto !== photoId) return;
     if (boxes.length >= 2) {
       setVision(null);                                   // 폼의 결과 칸 대신 검토 화면이 맡는다

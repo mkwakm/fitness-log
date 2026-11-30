@@ -75,9 +75,16 @@ export default async function (t) {
   await C.evaluate((p) => startScan(p, [{ x: 0.05, y: 0.05, w: 0.3, h: 0.3 }, { x: 0.4, y: 0.05, w: 0.3, h: 0.3 }]), photo);
   const calls = await C.evaluate(() => FAKE_VISION.calls);
   t.ok(calls >= 2, '상자마다 잘라서 알아본다');
-  await C.evaluate(() => scanTap(0.5, 0.8));
+  // **손가락으로 친다** — scanTap()을 직접 부르면 상자 표시가 사진을 덮고 있어도 통과해 버린다 (실제로 그랬다)
+  const tapPic = async (page, fx, fy) => {
+    const bb = await page.locator('#scanImg').boundingBox();
+    await page.mouse.click(bb.x + bb.width * fx, bb.y + bb.height * fy);
+  };
+  await tapPic(C, 0.5, 0.8);
   await C.waitForFunction(() => scan.rows.length === 3);
   t.eq(await C.locator('#scanSheet .scan-row').count(), 3, '사진을 톡 치면 줄이 하나 는다');
+  // 자르기(cropPhoto)가 비동기라 줄이 는 뒤에도 한 박자 늦게 돈다
+  await C.waitForFunction((c) => FAKE_VISION.calls > c, calls, { timeout: 5000 }).catch(() => {});
   t.ok(await C.evaluate((c) => FAKE_VISION.calls > c, calls), '톡 친 자리를 잘라 알아본다');
   t.ok(await C.evaluate(() => {
     const [a, b] = [scan.rows[1].box, scan.rows[2].box];
@@ -85,12 +92,21 @@ export default async function (t) {
   }), '새 상자는 있던 상자와 안 겹친다');
   t.ok(await C.evaluate(() => scan.rows[2].box.every((v) => v >= 0 && v <= 1) && scan.rows[2].box[0] + scan.rows[2].box[2] <= 1), '사진 밖으로 나가지 않는다');
   // 있는 상자 안을 치면(한 칸에 음식이 둘일 때) 최소 크기로 넣는다
-  await C.evaluate(() => scanTap(0.2, 0.2));
+  t.eq(await C.evaluate(() => {                 // 상자 1(0.05~0.35) 안, 번호 배지에서 먼 자리
+    const bb = $('#scanImg').getBoundingClientRect();
+    const el = document.elementFromPoint(bb.left + bb.width * 0.3, bb.top + bb.height * 0.3);
+    return el.id || el.className;
+  }), 'scanImg', '상자 안을 눌러도 사진이 받는다 (상자 테두리가 손가락을 가로채지 않는다)');
+  await tapPic(C, 0.2, 0.2);
   await C.waitForFunction(() => scan.rows.length === 4);
   t.ok(await C.evaluate(() => {
     const b = scan.rows[3].box;
     return b[2] < 0.2 && b[3] < 0.2 && b[0] <= 0.2 && b[0] + b[2] >= 0.2 && b[1] <= 0.2 && b[1] + b[3] >= 0.2;
   }), '있는 상자 안을 치면 작게 넣는다 (한 칸에 음식이 둘일 수 있다)');
+  const rows0 = await C.evaluate(() => scan.rows.length);
+  await C.locator('[data-scan-no="0"]').click();
+  t.eq(await C.evaluate(() => scanOpen), 0, '상자 번호를 누르면 그 줄이 열린다');
+  t.eq(await C.evaluate(() => scan.rows.length), rows0, '번호를 눌러도 상자가 늘지 않는다');
 
   // 모서리 손잡이로 상자 키우기
   const box0 = await C.evaluate(() => scan.rows[2].box.slice());
@@ -123,9 +139,51 @@ export default async function (t) {
   t.ok(await untilVectors(D, (k) => ids.every((id) => k.includes(`${tray}#${id}`))), '넣은 줄마다 그 상자를 배운다');
   t.ok(!(await vectors(D)).includes(tray), '식판 전체는 배우지 않는다');
   t.eq(await D.evaluate(() => [...labeledCrops().keys()].sort()), ids.map((id) => `${tray}#${id}`).sort(), '배운 상자가 다음 사진의 예시가 된다');
+  // 다른 기기로 옮기거나 모델을 다시 켜면 learnBacklog가 되살려야 한다 (벡터는 안 따라오고 기록과 사진만 온다)
+  await D.evaluate((p) => dropVectors(p), tray);
+  t.eq(await vectors(D), [], '벡터만 지운 상태 (기록과 사진은 그대로)');
+  await D.evaluate(() => learnBacklog());
+  t.ok(await untilVectors(D, (k) => ids.every((id) => k.includes(`${tray}#${id}`))),
+    '다른 기기에서도 상자 예시가 되살아난다 (learnBacklog가 크롭 키를 건너뛰지 않는다)');
   await D.evaluate((p) => deletePhoto(p), tray);
   t.eq(await vectors(D), [], '사진을 지우면 그 사진의 크롭 벡터도 전부 사라진다');
+
+  // 검토 화면을 ✕로 닫고 이름 하나만 적어 넣어도, 식판 통째를 그 음식으로 배우면 안 된다
+  await D.fill('#foodName', '제육볶음');        // 이름이 있으면 고르는 순간 알아보기가 안 돈다 (위와 같은 이유)
+  await pickPhoto(D, RED);
+  await D.waitForFunction(() => pendingPhoto);
+  await D.fill('#foodName', '');
+  const tray2 = await D.evaluate(() => pendingPhoto);
+  await D.evaluate((p) => startScan(p, [{ x: 0.05, y: 0.05, w: 0.3, h: 0.3 }, { x: 0.5, y: 0.5, w: 0.3, h: 0.3 }]), tray2);
+  await D.click('#scanClose');
+  t.eq(await D.evaluate(() => $('#scanSheet').hidden), true, '✕로 닫힌다');
+  await D.fill('#foodName', '제육볶음');
+  await D.fill('#foodAmount', '1인분');
+  await D.click('#mealForm button[type="submit"]');
+  t.ok(!(await untilVectors(D, (k) => k.includes(tray2), 1200)),
+    '검토를 그만둔 식판 사진은 통째로 안 배운다 (여러 음식이 한 음식으로 뭉개진다)');
+
+  // 칼로리를 손으로 적었으면 양을 고쳐도 안 덮는다 (앱 전체 규칙: 직접 고친 칼로리가 이긴다)
+  await D.evaluate((p) => startScan(p, [{ x: 0.05, y: 0.05, w: 0.3, h: 0.3 }, { x: 0.5, y: 0.5, w: 0.3, h: 0.3 }]), tray2);
+  await D.evaluate(() => { scan.rows[0].name = '부대찌개'; renderScan(); scanOpen = null; renderScan(); });
+  await D.fill('[data-scan-kcal="0"]', '500');
+  await D.fill('[data-scan-amount="0"]', '2그릇');
+  t.eq(await D.evaluate(() => scan.rows[0].kcal), 500, '직접 적은 칼로리는 양을 고쳐도 그대로');
+  await D.fill('[data-scan-kcal="0"]', '');
+  await D.fill('[data-scan-amount="0"]', '1그릇');
+  t.ok(await D.evaluate(() => scan.rows[0].kcal > 0), '칼로리를 비우면 다시 자동으로 센다');
+  await D.evaluate(() => closeScan());
   t.noErrors(D);
+
+  // detect.js 자체가 안 읽힌 기기(옛 서비스워커 캐시)에서도 한 장짜리 흐름은 돌아야 한다
+  const N = await t.open({ init: { fn: fake } });
+  await tab(N, 'meals');
+  await N.evaluate(() => { window.detectBoxes = undefined; });
+  await N.evaluate(() => saveUi({ vision: 'on' }));
+  await pickPhoto(N, RED);
+  t.ok(await until(N, 'new', 4000) || await until(N, 'pick', 100) || await until(N, 'done', 100),
+    'detect.js가 없어도 한 장짜리 알아보기는 그대로 돈다');
+  t.noErrors(N);
 
   // ── 검출기(detect.js): 좌표 환산 · 겹침 솎기 · 없을 때 ──
   const lb = await D.evaluate(() => letterbox(300, 900, 448));

@@ -2076,6 +2076,9 @@ function closeExSheet(fromPop = false) {
 let scan = null;        // { photo, date, rows: [{ id, box: [x,y,w,h], name, amount, kcal, protein, cands, busy }] }
 let scanOpen = null;    // 이름을 고르는 중인 줄 번호
 let scanUrl = null;     // 검토 화면 사진 URL (fillPhotos는 부를 때마다 모든 URL을 지운다 — 따로 둔다)
+// 검토 화면을 띄운 적 있는 사진. 검토를 그만두고 이름 하나만 적어 넣어도 **통째로 배우면 안 된다**
+// (음식이 여럿인 사진을 한 음식으로 배우면 그 뒤 모든 인식의 예시가 오염된다).
+const scannedPhotos = new Set();
 
 async function startScan(photoId, boxes) {
   scan = {
@@ -2086,6 +2089,7 @@ async function startScan(photoId, boxes) {
     })),
   };
   scanOpen = null;
+  scannedPhotos.add(photoId);
   openScan();
   for (const row of scan.rows) await scanRecognize(row);
 }
@@ -2146,8 +2150,10 @@ function scanRowHtml(r, i) {
 function renderScan() {
   if (!scan) return;
   const named = scan.rows.filter((r) => r.name.trim()).length;
-  $('#scanMarks').innerHTML = scan.rows.map((r, i) =>
-    `<span class="scan-mark${scanOpen === i ? ' on' : ''}" data-scan-mark="${i}" style="left:${r.box[0] * 100}%;top:${r.box[1] * 100}%;width:${r.box[2] * 100}%;height:${r.box[3] * 100}%">${i + 1}${SCAN_GRIPS}</span>`).join('');
+  if (!scanDrag) {              // 끄는 중엔 손가락이 잡고 있는 요소를 갈아치우지 않는다
+    $('#scanMarks').innerHTML = scan.rows.map((r, i) =>
+      `<span class="scan-mark${scanOpen === i ? ' on' : ''}" data-scan-mark="${i}" style="left:${r.box[0] * 100}%;top:${r.box[1] * 100}%;width:${r.box[2] * 100}%;height:${r.box[3] * 100}%"><b class="scan-no-badge" data-scan-no="${i}">${i + 1}</b>${SCAN_GRIPS}</span>`).join('');
+  }
   const el = document.activeElement;
   if (!(el && el.tagName === 'INPUT' && $('#scanRows').contains(el))) {   // 치는 중이면 줄은 건드리지 않는다
     $('#scanRows').innerHTML = scan.rows.map(scanRowHtml).join('');
@@ -2253,7 +2259,7 @@ async function scanTap(nx, ny) {
 }
 
 $('#scanImg').addEventListener('click', (e) => {
-  if (!scan || scanDrag) return;
+  if (!scan || scanDrag || Date.now() - scanDragEnd < 300) return;   // 끌고 놓은 직후의 click은 상자 더하기가 아니다
   const r = e.currentTarget.getBoundingClientRect();
   if (!r.width || !r.height) return;
   scanTap((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
@@ -2262,6 +2268,7 @@ $('#scanImg').addEventListener('click', (e) => {
 // 상자 고치기: 네 모서리 손잡이로 키우고 줄이고, 가운데를 끌면 옮긴다.
 // 끄는 동안은 #scanMarks를 다시 그리지 않는다 (다시 그리면 손가락을 잡아 둔 요소가 사라진다).
 let scanDrag = null;   // { i, mode, sx, sy, box, rect, moved }
+let scanDragEnd = 0;
 $('#scanMarks').addEventListener('pointerdown', (e) => {
   const mark = e.target.closest('[data-scan-mark]');
   if (!mark || !scan) return;
@@ -2304,13 +2311,18 @@ $('#scanMarks').addEventListener('pointermove', (e) => {
 $('#scanMarks').addEventListener('pointerup', () => {
   const d = scanDrag;
   scanDrag = null;
-  if (!d || !d.moved || !scan?.rows[d.i]) return;
+  scanDragEnd = Date.now();
+  if (!d || !scan?.rows[d.i]) return;
+  if (!d.moved) {                    // 끌지 않고 번호만 눌렀으면 그 줄을 연다
+    if (d.mode === 'move') { scanOpen = scanOpen === d.i ? null : d.i; renderScan(); }
+    return;
+  }
   const row = scan.rows[d.i];        // 상자가 달라졌으니 그 자리를 다시 알아본다
   row.busy = true;
   renderScan();
   scanRecognize(row);
 });
-$('#scanMarks').addEventListener('pointercancel', () => { scanDrag = null; });
+$('#scanMarks').addEventListener('pointercancel', () => { scanDrag = null; scanDragEnd = Date.now(); });
 
 $('#scanClose').addEventListener('click', () => closeScan());
 $('#scanBody').addEventListener('click', (e) => {
@@ -2344,14 +2356,15 @@ $('#scanBody').addEventListener('input', (e) => {
   if (!r) return;
   if (ds.scanAmount != null) {
     r.amount = e.target.value;
-    const est = r.name.trim() ? estimateKcal(r.name.trim(), r.amount) : null;
-    if (est) {
+    const est = r.kcalTouched ? null : (r.name.trim() ? estimateKcal(r.name.trim(), r.amount) : null);
+    if (est) {                       // 직접 고친 칼로리는 자동값이 덮지 않는다 (앱 전체 규칙)
       r.kcal = est.kcal; r.protein = est.protein;
       const box = $(`[data-scan-kcal="${at}"]`);
       if (box) box.value = est.kcal ?? '';
     }
   } else if (ds.scanKcal != null) {
     r.kcal = e.target.value === '' ? null : nonNeg(e.target.value);
+    r.kcalTouched = e.target.value !== '';     // 비우면 다시 자동으로
   }
 });
 
