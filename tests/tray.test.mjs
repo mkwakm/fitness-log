@@ -2,7 +2,7 @@
 // 검토 화면(#scanSheet) · 톡 쳐서 넣기 · 넣은 줄의 크롭 배우기.
 // 가짜 엔진·사진 만들기는 vision.test.mjs와 같은 것을 쓴다 (실제 모델 50MB를 받지 않는다).
 import { tab } from './lib.mjs';
-import { fake, pickPhoto, RED } from './vision.test.mjs';
+import { fake, pickPhoto, untilVectors, vectors, RED } from './vision.test.mjs';
 
 export default async function (t) {
   // ── 한 사진을 여러 줄이 나눠 가질 때 ──
@@ -104,4 +104,26 @@ export default async function (t) {
   t.ok(after[2] > box0[2] && after[3] > box0[3], '모서리를 끌면 상자가 커진다');
   t.eq([after[0], after[1]], [box0[0], box0[1]], '오른쪽 아래를 끌면 왼쪽 위는 그대로');
   t.noErrors(C);
+
+  // ── 넣은 줄의 크롭을 배운다 (쓸수록 내 식판에 맞게) ──
+  const D = await t.open({ init: { fn: fake } });
+  await tab(D, 'meals');
+  // 이름을 적어 두고 사진을 고르면 알아보기(=사진 통째로 배우기)가 돌지 않는다. 실제 식판 흐름(Task 8)과 같은 상태
+  await D.fill('#foodName', '제육볶음');
+  await pickPhoto(D, RED);
+  await D.waitForFunction(() => pendingPhoto);
+  await D.fill('#foodName', '');
+  const tray = await D.evaluate(() => pendingPhoto);
+  await D.evaluate(() => saveUi({ vision: 'on' }));           // 모델 쓰기에 동의한 기기
+  await D.evaluate((p) => startScan(p, [{ x: 0.05, y: 0.05, w: 0.3, h: 0.3 }, { x: 0.5, y: 0.5, w: 0.3, h: 0.3 }]), tray);
+  await D.evaluate(() => { scan.rows[0].name = '제육볶음'; scan.rows[1].name = '깍두기'; renderScan(); });
+  await D.click('#scanAdd');
+  const ids = await D.evaluate(() => day().meals.map((m) => m.id));
+  t.eq(ids.length, 2, '두 줄이 들어갔다');
+  t.ok(await untilVectors(D, (k) => ids.every((id) => k.includes(`${tray}#${id}`))), '넣은 줄마다 그 상자를 배운다');
+  t.ok(!(await vectors(D)).includes(tray), '식판 전체는 배우지 않는다');
+  t.eq(await D.evaluate(() => [...labeledCrops().keys()].sort()), ids.map((id) => `${tray}#${id}`).sort(), '배운 상자가 다음 사진의 예시가 된다');
+  await D.evaluate((p) => deletePhoto(p), tray);
+  t.eq(await vectors(D), [], '사진을 지우면 그 사진의 크롭 벡터도 전부 사라진다');
+  t.noErrors(D);
 }

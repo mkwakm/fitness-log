@@ -302,6 +302,16 @@ async function learnBacklog() {
     backlogRunning = false;
   }
 }
+// 식판에서 넣은 줄은 그 상자만 배운다 — 사진 통째로 배우면 여러 음식이 한 음식으로 뭉개진다.
+// 키는 `사진id#줄id`(labeledCrops가 같은 키로 이름을 찾는다). learnPhoto처럼 기다리지 않고 부른다.
+function learnCrop(photoId, mealId, box) {
+  if (!photoId || !mealId || !Array.isArray(box) || !visionOn()) return;
+  loadVision().then(async (eng) => {
+    const v = await eng.embed(await cropPhoto(photoId, box));
+    if (v) await putVector(`${photoId}#${mealId}`, v);
+  }).catch(() => { /* 모델을 못 받았거나 사진이 없으면 그만 */ });
+}
+
 // 식단에 사진이 붙어 저장되면 그 사진을 배운다 (모델을 켜 둔 기기에서만)
 function learnPhoto(photoId) {
   if (!photoId || !visionOn()) return;
