@@ -66,6 +66,7 @@ def load_pieces(limit=0):
     """쓸 수 있는 조각 목록 (사진 파일이 있는 것만)."""
     pairs = read_pairs(os.path.join(F74, 'labels_val.zip'))
     img = os.path.join(F74, 'img')
+    code_names = food74_names()
     have = {}
     for code in os.listdir(img):
         folder = os.path.join(img, code)
@@ -77,7 +78,8 @@ def load_pieces(limit=0):
             continue
         for ext in ('.jpg', '.jpeg', '.png', '.JPG'):
             if base + ext in have[code]:
-                out.append({'path': os.path.join(img, code, base + ext), 'dish': dish, 'food': food})
+                out.append({'path': os.path.join(img, code, base + ext), 'dish': dish, 'food': food,
+                            'code': code, 'name': code_names.get(code)})
                 break
     out.sort(key=lambda p: p['path'])
     if limit:
@@ -157,8 +159,10 @@ def background(rng, pieces):
     return Image.new('RGB', (SIZE, SIZE), (g, g - rng.randrange(0, 12), g - rng.randrange(0, 20)))
 
 
-def paste(canvas, piece, rect, rng, boxes):
-    """조각을 rect(픽셀)에 맞춰 붙이고 그 안의 음식 상자를 합성 좌표(0~1)로 적는다."""
+def paste(canvas, piece, rect, rng, boxes, names=None, label=None):
+    """조각을 rect(픽셀)에 맞춰 붙이고 그 안의 음식 상자를 합성 좌표(0~1)로 적는다.
+    names를 주면 상자마다 음식 이름도 같은 순서로 적는다 (정답이 있는 식판 만들기 — bench).
+    """
     from PIL import Image
     img, food = piece
     x, y, w, h = rect
@@ -185,6 +189,8 @@ def paste(canvas, piece, rect, rng, boxes):
     bw, bh = min(bw, 1 - bx), min(bh, 1 - by)
     if bw > 0.03 and bh > 0.03:
         boxes.append([round(bx, 5), round(by, 5), round(bw, 5), round(bh, 5)])
+        if names is not None:
+            names.append(label)
 
 
 def cells_tray(rng):
@@ -204,8 +210,8 @@ def cells_tray(rng):
     return out
 
 
-def compose(rng, pieces, layout):
-    """448×448 한 장과 그 안의 음식 상자들(0~1)."""
+def compose(rng, pieces, layout, names=None):
+    """448×448 한 장과 그 안의 음식 상자들(0~1). names를 주면 상자마다 음식 이름도 적는다(bench)."""
     from PIL import Image, ImageDraw
     canvas = background(rng, pieces).convert('RGB')
     boxes = []
@@ -223,7 +229,8 @@ def compose(rng, pieces, layout):
                 continue
             n = 2 if rng.random() < 0.45 else 1  # 한 칸에 음식 둘 (사용자의 식판이 그렇다)
             for k in range(n):
-                got = take_piece(rng.choice(pieces), 'food', rng)
+                pick = rng.choice(pieces)
+                got = take_piece(pick, 'food', rng)
                 if not got:
                     continue
                 m = round(min(w, h) * 0.06)
@@ -235,7 +242,7 @@ def compose(rng, pieces, layout):
                 else:
                     half = (h - 2 * m) // 2
                     rect = (x + m, y + m + k * half, w - 2 * m, half)
-                paste(canvas, got, rect, rng, boxes)
+                paste(canvas, got, rect, rng, boxes, names, pick.get('name'))
         return finish(canvas, rng), boxes
     if layout == 'butted':
         # 테두리 없이 바짝 맞붙은 반찬 둘셋 — 접시 테두리를 찾는 법을 배우지 않게 하는 게 핵심
@@ -354,6 +361,65 @@ def rotate_box(box, angle, w0, h0, w1, h1):
         xs.append((dx * cs + dy * sn) + w1 / 2)
         ys.append((-dx * sn + dy * cs) + h1 / 2)
     return min(xs) / w1, min(ys) / h1, (max(xs) - min(xs)) / w1, (max(ys) - min(ys)) / h1
+
+
+def food74_names():
+    """코드 → 음식 이름 (foods74.json + FOOD74_MAP). 조각에 이름을 달아 **정답이 있는 식판**을 만든다."""
+    import json
+    sys.path.insert(0, HERE)
+    import train_food_vision as TF
+    path = os.path.join(F74, 'foods74.json')
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        table = json.load(f)
+    return {c: TF.FOOD74_MAP.get(v['name'], v['name']) for c, v in table.items() if v.get('name')}
+
+
+def bench(n, seed, out_dir):
+    """정답(이름+상자)이 있는 합성 식판을 만든다. score_trays.py가 **그대로 읽는 형식**으로 저장한다.
+
+    왜 필요한가: 진짜 급식 식판 사진이 1장뿐이라 이름 정확도를 7개 상자로밖에 못 쟀다.
+    한국 급식 식판 공개 데이터는 라벨이 붙은 게 없다(UNIMIB2016은 이탈리아, GIST 연구는 이름을 안 쓴다).
+    합성이라 진짜와 같지는 않지만, **머리 둘을 견주는 데는 쓸 수 있고** 수백 장이라 숫자가 흔들리지 않는다.
+    진짜 식판 1장은 그대로 최종 확인용으로 남긴다.
+
+    조각은 **뒤 10%(TRAIN_FRAC 밖)만** 쓴다 — 검출기 학습에 쓰인 조각으로 채점하지 않으려고.
+    """
+    import json
+    from PIL import Image  # noqa: F401
+    os.makedirs(out_dir, exist_ok=True)
+    pieces = [p for p in load_pieces() if p.get('name')]
+    # **음식마다** 뒤 10%를 뗀다. 전체 목록의 뒤 10%를 자르면(경로 순이라) 끝쪽 코드만 남아
+    # 음식이 34가지뿐인 쉬운 벤치마크가 된다 — 실제로 그랬다.
+    by_code = {}
+    for q in pieces:
+        by_code.setdefault(q['code'], []).append(q)
+    hold = [q for v in by_code.values() for q in v[int(len(v) * TRAIN_FRAC):]]
+    if not hold:
+        sys.exit('조각이 없어요 (tools/aihub/f74)')
+    log(f'조각 {len(hold)}개(뒤 {100 - int(TRAIN_FRAC * 100)}%)로 식판 {n}장을 만듭니다')
+    out = {}
+    for i in range(n):
+        rng = random.Random(seed * 7919 + i)
+        names = []
+        im, boxes = compose(rng, hold, 'tray', names)
+        keep = [(b, nm) for b, nm in zip(boxes, names) if nm]
+        if len(keep) < 2:
+            continue
+        fn = f'tray-{i:04d}.jpg'
+        im.save(os.path.join(out_dir, fn), 'JPEG', quality=92)
+        out[fn] = {
+            'foods': sorted({nm for _, nm in keep}),
+            # score_trays는 상자를 (x0, y0, x1, y1)로 읽는다
+            'boxes': [[round(b[0], 5), round(b[1], 5), round(b[0] + b[2], 5), round(b[1] + b[3], 5)] for b, _ in keep],
+            'names': [nm for _, nm in keep],
+            '_주': '합성 식판이다 (tools/make_trays.py bench). 진짜 급식 사진이 아니다.',
+        }
+    with open(os.path.join(out_dir, 'names.json'), 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
+    cnt = sum(len(v['names']) for v in out.values())
+    log(f'→ {out_dir} (식판 {len(out)}장 · 음식 {cnt}개 · 가짓수 {len({n for v in out.values() for n in v["names"]})})')
 
 
 def parts_done(out_dir):
@@ -495,7 +561,7 @@ def selftest():
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('step', choices=['make', 'selftest'])
+    ap.add_argument('step', choices=['make', 'bench', 'selftest'])
     ap.add_argument('--n', type=int, default=20000, help='합성할 장수')
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--preview', type=int, default=0, help='합성 사진 N장과 상자 JSON만 저장하고 끝')
@@ -503,5 +569,7 @@ if __name__ == '__main__':
     a = ap.parse_args()
     if a.step == 'selftest':
         selftest()
+    elif a.step == 'bench':
+        bench(a.n if a.n != 20000 else 300, a.seed, a.out or os.path.join(WORK, 'trays-synth'))
     else:
         make(a.n, a.seed, a.out or OUT_DIR, a.preview, a.out if a.preview else None)

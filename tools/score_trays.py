@@ -59,6 +59,27 @@ def box_recall(truth, found, thr):
     return sum(1 for t in truth if any(box_iou(t, f) >= thr for f in fb))
 
 
+def names_of(v):
+    """상자마다의 정답 이름 (합성 식판에만 있다). 있으면 **상자별로** 채점한다 — 담긴 것 아무거나 맞으면
+    되는 것보다 엄격하고, 한 식판에 음식이 여덟이면 우연히 맞을 확률이 커서 그게 필요하다."""
+    return v.get('names') if isinstance(v, dict) else None
+
+
+def score_boxes(truth_boxes, truth_names, found, cls_names, thr=0.3):
+    """찾은 상자를 가장 많이 겹치는 정답 상자에 붙이고, 그 상자의 이름과 맞는지 센다."""
+    fb = [(f[0], f[1], f[0] + f[2], f[1] + f[3]) for f in found]
+    hit = 0
+    for b, nm in zip(fb, cls_names):
+        best, at = 0.0, -1
+        for j, t in enumerate(truth_boxes):
+            v = box_iou(t, b)
+            if v > best:
+                best, at = v, j
+        if at >= 0 and best >= thr and truth_names[at] == nm:
+            hit += 1
+    return hit, len(fb)
+
+
 def foods_of(v):
     """names.json 값: ["이름", …] 또는 {"foods": [...], "boxes": [[x0,y0,x1,y1], …]}"""
     return v['foods'] if isinstance(v, dict) else v
@@ -160,8 +181,14 @@ def run(foodness, iou_nms, max_area, margin, names, det, cls, sess, show=False):
             vec = embed(sess, buf.getvalue())
             name, p = classify(vec, cls)
             got.append((name, p))
-        hit, truth, found = score_one(foods_of(names[fn]), [g[0] for g in got])
         hand = boxes_of(names[fn])
+        per_box = names_of(names[fn])
+        if per_box and len(per_box) == len(hand):
+            # 합성 식판: 상자마다 정답 이름이 있다 → 겹치는 상자의 이름과 맞는지 센다 (엄격)
+            hit, found = score_boxes(hand, per_box, boxes, [g[0] for g in got])
+            truth = len(per_box)
+        else:
+            hit, truth, found = score_one(foods_of(names[fn]), [g[0] for g in got])
         tot = [tot[0] + hit, tot[1] + truth, tot[2] + found,
                tot[3] + box_recall(hand, boxes, 0.3), tot[4] + box_recall(hand, boxes, 0.5), tot[5] + len(hand)]
         if show:
@@ -245,5 +272,8 @@ if __name__ == '__main__':
     ap.add_argument('step', choices=['score', 'selftest'])
     ap.add_argument('--sweep', action='store_true', help='기준값을 여러 가지로 돌려 비교')
     ap.add_argument('--apply', action='store_true', help='가장 나은 foodness·iou 를 food-detect.json에 적는다')
+    ap.add_argument('--dir', default=None, help='채점할 사진 폴더 (기본: tools/aihub/trays). 합성 식판은 trays-synth')
     a = ap.parse_args()
+    if a.dir:
+        TRAYS = os.path.abspath(a.dir)
     selftest() if a.step == 'selftest' else score(a.sweep, a.apply)
