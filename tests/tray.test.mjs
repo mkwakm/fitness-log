@@ -2,7 +2,7 @@
 // 검토 화면(#scanSheet) · 톡 쳐서 넣기 · 넣은 줄의 크롭 배우기.
 // 가짜 엔진·사진 만들기는 vision.test.mjs와 같은 것을 쓴다 (실제 모델 50MB를 받지 않는다).
 import { tab } from './lib.mjs';
-import { fake, pickPhoto, until, untilVectors, vectors, RED } from './vision.test.mjs';
+import { fake, pickPhoto, until, untilVectors, vectors, RED, GREEN, YELLOW } from './vision.test.mjs';
 
 export default async function (t) {
   // ── 한 사진을 여러 줄이 나눠 가질 때 ──
@@ -244,6 +244,47 @@ export default async function (t) {
   // 머리가 없거나 깨져 있으면 조용히 한 장짜리로
   const G = await t.open({ init: { fn: fake, arg: { detectHead: 'data:application/json,{"oops":1}' } } });
   t.eq(await G.evaluate(() => detectBoxes('nope')), [], '검출기가 깨졌으면 빈 목록');
+  // ── 배운 보람: 다음 식판은 저절로 이름이 채워진다 ──
+  // 급식 식판은 AI Hub 사진과 달라서 기본 분류기가 거의 못 맞힌다(진짜 식판에서 0/7). 그래서 이 기능의
+  // 정확도는 **내가 고친 이름을 상자별로 배워 다음에 쓰는 고리**에 전부 달려 있다. 그 고리의 **보상**
+  // 쪽(배운 뒤 저절로 채워지는가)을 여기서 본다 — 저장되는 것만 보면 고리가 끊겨도 통과한다.
+  const Q = await t.open({ init: { fn: fake } });
+  await tab(Q, 'meals');
+  await Q.evaluate(() => saveUi({ vision: 'on' }));
+  const LEFT = { x: 0.05, y: 0.2, w: 0.3, h: 0.5 };      // 왼쪽 반 = 초록
+  const RIGHT = { x: 0.6, y: 0.2, w: 0.3, h: 0.5 };      // 오른쪽 반 = 노랑
+  const scanAs = async (a, b) => {
+    await Q.fill('#foodName', '자리맡기');                 // 고르는 순간 알아보기가 돌지 않게
+    await pickPhoto(Q, a, b);
+    await Q.waitForFunction(() => pendingPhoto);
+    await Q.fill('#foodName', '');
+    const id = await Q.evaluate(() => pendingPhoto);
+    await Q.evaluate(([p, l, r]) => startScan(p, [l, r]), [id, LEFT, RIGHT]);
+    await Q.waitForFunction(() => scan && scan.rows.every((r) => !r.busy), null, { timeout: 8000 });
+    return id;
+  };
+
+  const first = await scanAs(GREEN, YELLOW);
+  t.eq(await Q.evaluate(() => scan.rows.map((r) => r.name)), ['', ''], '처음 보는 음식은 이름이 비어 있다 (사람이 적는다)');
+  await Q.evaluate(() => { scan.rows[0].name = '제육볶음'; scan.rows[1].name = '깍두기'; renderScan(); });
+  await Q.click('#scanAdd');
+  const ids1 = await Q.evaluate(() => day().meals.map((m) => m.id));
+  t.ok(await untilVectors(Q, (k) => ids1.every((id) => k.includes(`${first}#${id}`))), '고친 이름을 상자별로 배운다');
+
+  await scanAs(GREEN, YELLOW);                            // 다음 날 같은 반찬
+  t.eq(await Q.evaluate(() => scan.rows.map((r) => r.name)), ['제육볶음', '깍두기'],
+    '**다음 식판은 배운 이름으로 저절로 채워진다** (이 기능의 정확도가 여기에 달려 있다)');
+  t.ok(await Q.evaluate(() => scan.rows.every((r) => r.kcal > 0)), '칼로리·양도 같이 채워진다');
+  await Q.click('#scanAdd');
+  t.eq(await Q.evaluate(() => day().meals.map((m) => m.name)), ['제육볶음', '깍두기', '제육볶음', '깍두기'],
+    '한 번도 안 치고 넣을 수 있다');
+
+  // 자리가 바뀌어도(왼쪽·오른쪽을 맞바꿔 담아도) 상자 속 음식으로 알아본다
+  await scanAs(YELLOW, GREEN);
+  t.eq(await Q.evaluate(() => scan.rows.map((r) => r.name)), ['깍두기', '제육볶음'],
+    '자리가 바뀌면 이름도 따라 바뀐다 (자리가 아니라 상자 속 음식을 본다)');
+  t.noErrors(Q, '배운 뒤 다음 식판');
+
   // ── 검토 화면을 쓴 뒤에도 식단 폼 자동완성이 살아 있어야 한다 ──
   // 자동완성 엔진을 둘이 나눠 쓰면서 "지금 어느 칸인지"를 전역에 두었다. 검토 화면이 'scan'으로
   // 바꿔 둔 채 끝나면, 그 뒤 식단 폼이 #scanSuggest(없는 것)를 그리려 해서 목록이 영영 안 떴다.
