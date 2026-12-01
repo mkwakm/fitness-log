@@ -20,6 +20,13 @@ SIZE = 448
 GRID = 32
 
 
+# 윈도우 콘솔은 기본이 cp949라 한글이 깨지고 ⚠️ 같은 글자에선 print가 아예 터진다(실제로 났다).
+try:
+    sys.stdout.reconfigure(encoding='utf-8')
+except Exception:
+    pass
+
+
 def log(*a):
     print(*a, flush=True)
 
