@@ -244,7 +244,61 @@ export default async function (t) {
   // 머리가 없거나 깨져 있으면 조용히 한 장짜리로
   const G = await t.open({ init: { fn: fake, arg: { detectHead: 'data:application/json,{"oops":1}' } } });
   t.eq(await G.evaluate(() => detectBoxes('nope')), [], '검출기가 깨졌으면 빈 목록');
+  // ── 이름 칸 자동완성 ──
+  // 급식 식판은 자동 추측이 자주 틀려서(담긴 것이 후보 3개 안에 든 상자가 1/7) 이름을 사람이 고르는 게
+  // 이 기능의 핵심인데, 검토 화면만 전체를 손으로 쳐야 했다.
+  const H = await t.open({ init: { fn: fake } });
+  await tab(H, 'meals');
+  await H.evaluate(() => startScan('p1', [{ x: 0.05, y: 0.05, w: 0.3, h: 0.3 }, { x: 0.5, y: 0.5, w: 0.3, h: 0.3 }]));
+  await H.click('[data-scan-name="0"]');
+  t.ok(await H.locator('[data-scan-type="0"]').isVisible(), '이름을 누르면 직접 적는 칸이 열린다');
+  t.ok(await H.locator('#scanSuggest').isHidden(), '아직 안 쳤으면 후보 목록은 없다');
+
+  await H.fill('[data-scan-type="0"]', '김치찌');
+  await H.waitForFunction(() => !$('#scanSuggest').hidden, null, { timeout: 3000 });
+  const cands = await H.$$eval('#scanSuggest [data-food-pick]', (x) => x.map((b) => b.querySelector('span').textContent));
+  t.ok(cands.includes('김치찌개'), `몇 글자만 쳐도 아래에 후보 (${cands.slice(0, 3).join(', ')})`);
+  t.ok(await H.evaluate(() => {
+    const box = $('#scanSuggest').getBoundingClientRect(), inp = $('[data-scan-type="0"]').getBoundingClientRect();
+    return box.top >= inp.bottom - 1 && Math.abs(box.left - inp.left) < 2;
+  }), '목록은 이름 칸 바로 아래에 (식단 폼과 같은 자리)');
+
+  await H.click(`#scanSuggest [data-food-pick="${cands.indexOf('김치찌개')}"]`);
+  t.eq(await H.evaluate(() => scan.rows[0].name), '김치찌개', '후보를 누르면 그 줄 이름이 된다');
+  t.eq(await H.evaluate(() => scan.rows[0].kcal), await H.evaluate(() => estimateKcal('김치찌개', scan.rows[0].amount).kcal),
+    '양·칼로리도 같이 채운다 (scanSetName과 같은 길)');
+  t.ok(await H.locator('#scanSuggest').count() === 0, '고르면 줄이 닫혀 목록도 사라진다');
+  t.eq(await H.evaluate(() => day().meals.length), 0, '이름만 고른 것으로 기록에 넣지 않는다');
+
+  // ESC는 목록만 닫는다 — 창까지 닫히면 고르던 것이 다 날아간다
+  await H.click('[data-scan-name="1"]');
+  await H.fill('[data-scan-type="1"]', '김치찌');
+  await H.waitForFunction(() => !$('#scanSuggest').hidden, null, { timeout: 3000 });
+  await H.keyboard.press('Escape');
+  t.ok(await H.locator('#scanSuggest').isHidden(), 'ESC로 목록이 닫힌다');
+  t.ok(await H.locator('#scanSheet').isVisible(), '그 ESC로 검토 화면까지 닫히지는 않는다');
+  await H.keyboard.press('Escape');
+  t.ok(await H.locator('#scanSheet').isHidden(), '한 번 더 누르면 검토 화면이 닫힌다');
+
+  // ↑↓ Enter로도
+  const I = await t.open({ init: { fn: fake } });
+  await tab(I, 'meals');
+  await I.evaluate(() => startScan('p1', [{ x: 0.05, y: 0.05, w: 0.3, h: 0.3 }, { x: 0.5, y: 0.5, w: 0.3, h: 0.3 }]));
+  await I.click('[data-scan-name="0"]');
+  await I.fill('[data-scan-type="0"]', '김치찌');
+  await I.waitForFunction(() => !$('#scanSuggest').hidden, null, { timeout: 3000 });
+  await I.keyboard.press('ArrowDown');
+  await I.keyboard.press('Enter');
+  t.ok(await I.evaluate(() => scan.rows[0].name.startsWith('김치')), '↑↓ Enter로도 고를 수 있다');
+  await I.click('[data-scan-name="1"]');
+  await I.fill('[data-scan-type="1"]', '표에없는내음식');
+  await I.keyboard.press('Enter');
+  t.eq(await I.evaluate(() => scan.rows[1].name), '표에없는내음식', '후보에 없으면 Enter가 적은 그대로 확인 (확인 버튼과 같게)');
+  t.eq(await I.evaluate(() => day().meals.length), 0, '그 Enter로 식단이 추가되지는 않는다');
+
   t.noErrors(G, '검출기 없음');
   t.noErrors(F, '검출 → 검토 화면');
   t.noErrors(E, '상자 하나');
+  t.noErrors(H, '검토 화면 자동완성');
+  t.noErrors(I, '검토 화면 키보드');
 }

@@ -8,11 +8,13 @@ export default async function (t) {
   const html = read('index.html'), app = read('app.js'), css = read('style.css'),
     sync = read('sync.js'), photos = read('photos.js'), sw = read('sw.js');
 
-  // $('#id')로 찾는 요소가 index.html에 다 있어야 한다 (오타 하나면 그 기능이 통째로 죽는다)
-  const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
+  // $('#id')로 찾는 요소가 index.html에 다 있어야 한다 (오타 하나면 그 기능이 통째로 죽는다).
+  // JS가 그려 넣는 id도 센다 — 검토 화면의 #scanSuggest는 줄을 펼쳤을 때만 생긴다(열린 줄은 하나).
+  // `id="${...}"`처럼 값이 끼워지는 것은 세지 않는다.
+  const ids = new Set([...[html, app, sync, photos].flatMap((f) => [...f.matchAll(/id="([^"${]+)"/g)]).map((m) => m[1])]);
   const missing = [...new Set([app, sync, photos].flatMap((s) => [...s.matchAll(/\$\('#([\w-]+)'\)/g)].map((m) => m[1])))]
     .filter((id) => !ids.has(id));
-  t.eq(missing, [], "$('#id')로 찾는 요소가 index.html에 다 있음");
+  t.eq(missing, [], "$('#id')로 찾는 요소가 다 있음 (index.html + JS가 그리는 것)");
 
   const files = [...sw.match(/const FILES = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   t.eq(files.filter((f) => f !== './' && !existsSync(join(ROOT, f))), [], 'sw.js가 캐시하는 파일이 다 있음');

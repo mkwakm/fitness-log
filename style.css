@@ -43,6 +43,10 @@
 
 * { box-sizing: border-box; }
 html { background: var(--bg); }
+/* 두 번 탭하면 확대되는 것을 막는다 (사용자 요구). 세트 ±·완료를 빠르게 두 번 누르면 화면이 튀었다.
+   `user-scalable=no`로 막지 않는 이유 — 그건 손가락으로 넓히는 확대까지 막아 접근성이 깨진다.
+   touch-action: manipulation은 스크롤과 손가락 확대는 그대로 두고 두 번 탭 확대만 끈다. */
+html, body { touch-action: manipulation; }
 body {
   margin: 0;
   font-family: -apple-system, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -214,6 +218,13 @@ body.sheet-open .dock:has(> .undo-bar:not([hidden])) > :not(.undo-bar) { display
 .rest-bar button { padding: 6px 12px; font-size: 0.85rem; min-height: 40px; white-space: nowrap; }
 .rest-label { white-space: nowrap; }
 .rest-label { font-size: 0.85rem; color: var(--muted); }
+/* ±30초가 붙어 버튼이 셋이다. 320px에선 "휴식" 글자를 접어 한 줄을 지킨다 (시계 아이콘이 남는다).
+   .dock은 left: 50%라 폭이 넘치면 글자가 세로로 쪼개진다 — 반드시 한 줄이어야 한다. */
+@media (max-width: 380px) {
+  .rest-bar { gap: 6px; padding-left: 10px; }
+  .rest-bar button { padding: 6px 8px; }
+  .rest-word { display: none; }
+}
 .rest-bar.almost { border-color: var(--danger); }
 .rest-bar.almost strong { color: var(--danger); }
 
@@ -1198,7 +1209,9 @@ body.has-dock main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .scan-kcal { flex: 0 0 96px; text-align: right; }
 .scan-edit { grid-area: 3 / 1 / 4 / 4; display: grid; gap: 6px; }
 .scan-edit .row { display: flex; gap: 6px; }
-.scan-edit .scan-type { flex: 1; min-width: 0; }
+/* 자동완성 목록이 칸 바로 아래 겹쳐 뜨므로 칸을 .food-name-wrap(position: relative)으로 감쌌다 */
+.scan-edit .food-name-wrap { flex: 1; min-width: 0; }
+.scan-edit .suggest { max-height: 216px; }     /* 창 안이라 식단 폼(300px)보다 낮게 — 넣기 버튼을 덜 가린다 */
 .scan-add { width: 100%; min-height: 48px; margin-top: 14px; }
 .scan-add:disabled { opacity: 0.5; }
 .scan-kcal { -moz-appearance: textfield; appearance: textfield; }

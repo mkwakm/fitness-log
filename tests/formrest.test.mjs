@@ -204,5 +204,58 @@ export default async function (t) {
     t.eq(r.small, 0, `${vw}px −/+·세트 버튼·휴식 바 버튼 40px 이상`);
     t.eq(r.font, '16px', `${vw}px 세트 칸 글자 16px (아이폰 확대 방지)`);
   }
+
+  // ── ⏱ 버튼은 **운동 폼에 적고 있는 운동**의 휴식 ──
+  // 사용자: "벤치프레스를 하는 중이면 입력하는 창에 벤치프레스가 있잖아, 그 휴식시간이 기본으로 들어가고
+  //          운동이 바뀌면 타이머 시간도 바뀐다"
+  await page.setViewportSize({ width: 414, height: 900 });
+  await page.evaluate(() => {
+    stopRest();
+    restTouched = false;
+    state.profile.restSec = 90;
+    // 지난 기록으로 두 운동의 휴식을 정해 둔다 (restFor가 여기서 읽는다)
+    state.days[shiftDate(todayStr(), -3)] = {
+      meals: [], note: '', workouts: [
+        { id: 'p1', name: '스쿼트', rest: 150, sets: [{ weight: 100, reps: 5 }] },
+        { id: 'p2', name: '랫풀다운', rest: 45, sets: [{ weight: 50, reps: 10 }] },
+      ],
+    };
+    day().workouts = [{ id: 'cur', name: '레그컬', rest: 60, sets: [{ weight: 40, reps: 12, done: true, doneAt: Date.now() }] }];
+    $('#exName').value = '';
+    save(); render();
+  });
+  const fabSec = () => page.evaluate(() => Number($('#restFab').dataset.sec));
+  t.eq(await fabSec(), 60, '폼이 비었으면 예전처럼 카드에서 (방금 끝낸 레그컬 60초)');
+  await page.fill('#exName', '스쿼트');
+  await wait(page, 50);
+  t.eq(await fabSec(), 150, '폼에 스쿼트를 치면 스쿼트의 지난 휴식(150초)으로 — 카드의 레그컬이 아니다');
+  await page.fill('#exName', '랫풀다운');
+  await wait(page, 50);
+  t.eq(await fabSec(), 45, '폼의 운동이 바뀌면 시간도 바뀜 (랫풀다운 45초)');
+  await page.fill('#exName', '처음해보는운동');
+  await wait(page, 50);
+  t.eq(await fabSec(), 90, '처음 하는 운동이면 기본 휴식(90초)');
+  await page.selectOption('#exRest', '120');
+  t.eq(await fabSec(), 120, '폼의 휴식 고르기를 바꾸면 ⏱ 버튼도 따라감');
+  await page.selectOption('#exRest', '0');
+  t.eq(await fabSec(), 90, '폼이 "끄기"면 기본 휴식 (⏱ 버튼은 늘 뭔가를 켤 수 있어야 한다)');
+  await page.fill('#exName', '');
+  await wait(page, 50);
+  t.eq(await fabSec(), 60, '폼을 비우면 다시 카드 기준으로');
+
+  // ── ±30초는 **이번 휴식만** ──
+  // 사용자: "어떤 날은 컨디션이 안 좋아, 그러면 임의로 30초 늘릴 수 있는 거야, 그 세트만"
+  await page.evaluate(() => startRest(90));
+  await page.click('#restPlus');
+  t.ok(Math.abs((await left()) - 120) <= 1, '+30초면 이번 휴식이 120초');
+  await page.click('#restMinus');
+  await page.click('#restMinus');
+  t.ok(Math.abs((await left()) - 60) <= 1, '−30초 두 번이면 60초 (빼기도 된다)');
+  t.eq(await page.evaluate(() => restOf(findWorkout('cur'))), 60, '±30초는 그 운동의 기본 휴식을 안 바꾼다 (다음 세트는 원래 값)');
+  await page.evaluate(() => { restEndAt = Date.now() + 10000; drawRest(); });
+  await page.click('#restMinus');
+  t.eq(await left(), 0, '남은 시간보다 더 줄이면 휴식이 끝난다 (음수로 안 간다)');
+  await page.evaluate(() => stopRest());
+
   t.noErrors(page);
 }

@@ -1325,6 +1325,20 @@ function restOf(w) {
 function restTarget(d = day()) {
   return lastDoneSet(d)?.w ?? d.workouts.find((w) => w.sets.some((s) => !s.done)) ?? d.workouts.at(-1) ?? null;
 }
+// ⏱ 버튼에 들어가는 시간. **운동 폼에 적고 있는 운동이 먼저다** (사용자: "내가 벤치프레스를 하는 중이면
+// 입력하는 창에 벤치프레스가 있잖아, 그 휴식시간이 기본으로 들어가고 운동이 바뀌면 타이머 시간도 바뀐다").
+// 폼이 비었으면 예전처럼 카드에서 찾는다(restTarget). 끄기(0)면 기본 휴식.
+function restFabSec(d = day()) {
+  const name = $('#exName')?.value.trim();
+  if (name) {
+    const sec = validRest(Number($('#exRest')?.value)) ?? restFor(name);
+    if (sec) return sec;
+  } else {
+    const w = restTarget(d);
+    if (w && restOf(w)) return restOf(w);
+  }
+  return Number(state.profile.restSec) || DEFAULT_PROFILE.restSec;
+}
 // 사용자: "타이머가 어딨는지 모르겠다". 세트 완료(카드 속 세트 번호)로만 켜지면 모르고 지나간다.
 // 화면 아래에 늘 ⏱ 버튼을 띄우고, 누르면 휴식 바(카운트다운)로 바뀐다. 운동이 없으면 기본 휴식.
 function renderRestFab() {
@@ -1335,8 +1349,7 @@ function renderRestFab() {
   fab.hidden = running;
   document.body.classList.add('has-dock');   // 아래 바에 가려지는 만큼 화면 아래를 띄운다
   if (running) return;
-  const w = restTarget();
-  const sec = (w && restOf(w)) || Number(state.profile.restSec) || DEFAULT_PROFILE.restSec;
+  const sec = restFabSec();
   fab.dataset.sec = sec;
   $('#restFabTime').textContent = mmss(sec);
 }
@@ -2142,7 +2155,9 @@ function scanRowHtml(r, i) {
     </span>
     ${scanOpen === i ? `<div class="scan-edit">
       ${r.cands.length ? `<div class="chips">${r.cands.map((n, j) => `<button type="button" class="chip" data-scan-cand="${i}|${j}">${esc(n)}</button>`).join('')}</div>` : ''}
-      <span class="row"><input class="scan-type" data-scan-type="${i}" value="${esc(name)}" placeholder="음식 이름" aria-label="${i + 1}번 이름"><button type="button" data-scan-done="${i}">확인</button></span>
+      <span class="row"><span class="food-name-wrap"><input class="scan-type" data-scan-type="${i}" value="${esc(name)}"
+        placeholder="음식 이름" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="scanSuggest"
+        aria-expanded="false" aria-label="${i + 1}번 이름"><div id="scanSuggest" class="suggest" role="listbox" aria-label="음식 후보" hidden></div></span><button type="button" data-scan-done="${i}">확인</button></span>
     </div>` : ''}
   </div>`;
 }
@@ -2211,6 +2226,11 @@ function scanCommit() {
 function scanSetName(i, name) {
   const r = scan?.rows[i];
   if (!r) return;
+  // 이름을 정했으면 줄을 닫는다. renderScan은 **이름 칸에 포커스가 있으면 줄을 다시 그리지 않으므로**
+  // (치는 중에 갈아치우지 않으려고) 먼저 포커스를 놓아 줘야 한다 — 안 하면 고른 뒤에도 줄이 열린 채였다.
+  const inp = suggestEls('scan').input;
+  if (document.activeElement === inp) inp.blur();
+  hideFoodSuggest('scan');
   r.name = String(name).trim();
   if (r.name) {
     const m = mealFromPhoto(r.name, scan.photo);
@@ -2329,6 +2349,7 @@ $('#scanBody').addEventListener('click', (e) => {
   const t = e.target.closest('button');
   if (!t || !scan) return;
   const ds = t.dataset;
+  if (ds.foodPick != null) return pickFood(Number(ds.foodPick));
   if (t.id === 'scanAdd') return scanCommit();
   if (ds.scanDel != null) {
     scan.rows.splice(Number(ds.scanDel), 1);
@@ -2349,8 +2370,24 @@ $('#scanBody').addEventListener('click', (e) => {
     return scanSetName(i, $(`[data-scan-type="${i}"]`)?.value ?? '');
   }
 });
+// 이름 칸: 치면 후보, 고르면 scanSetName. 누르는 동안 포커스가 빠지면 목록이 먼저 닫힌다(식단 폼과 같은 이유).
+$('#scanRows').addEventListener('focusin', (e) => {
+  if (e.target.classList.contains('scan-type')) renderFoodSuggest('scan');
+});
+$('#scanRows').addEventListener('keydown', (e) => {
+  if (!e.target.classList.contains('scan-type')) return;
+  if (suggestKeydown(e, 'scan')) return;
+  if (e.key === 'Enter') {                 // 다 쳤으면 Enter로 확인 (확인 버튼과 같게)
+    e.preventDefault();
+    scanSetName(Number(e.target.dataset.scanType), e.target.value);
+  }
+});
+['pointerdown', 'mousedown'].forEach((ev) => $('#scanBody').addEventListener(ev, (e) => {
+  if (e.target.closest('#scanSuggest')) e.preventDefault();
+}));
 $('#scanBody').addEventListener('input', (e) => {
   const ds = e.target.dataset;
+  if (ds.scanType != null) { foodSuggestActive = -1; return renderFoodSuggest('scan'); }
   const at = Number(ds.scanAmount ?? ds.scanKcal ?? -1);
   const r = scan?.rows[at];
   if (!r) return;
@@ -2648,6 +2685,8 @@ const HELP = [
     <br>세트 수는 <b>−/+</b>로 바꿔요. 줄였다가 다시 늘리면 적어 둔 세트가 그대로 돌아와요.
     <br><b>휴식 타이머</b>는 화면 아래 늘 떠 있는 <b>휴식</b> 버튼이에요. 누르면 바로 켜지고, 세트 번호를 눌러 완료해도 저절로 켜져요.
     <b>휴식</b> 시간은 운동마다 정해요(스쿼트 3분, 컬 1분처럼). 다음에 같은 운동을 넣으면 지난번 휴식으로 채워져요.
+    <br>휴식 버튼의 시간은 <b>운동 추가 칸에 적고 있는 운동</b>을 따라가요 — 거기에 벤치프레스를 적으면 벤치프레스의 휴식이 뜨고, 다른 운동으로 바꾸면 같이 바뀌어요.
+    쉬는 동안 <b>−30초 · +30초</b>로 그 세트만 늘리거나 줄일 수 있어요(그 운동의 휴식 시간은 그대로예요).
     <br><b>원판</b>: 바벨 운동은 다음 세트 무게를 "한쪽 20 · 10"처럼 알려줘요. 누르면 계산기가 열리고, 바 무게와 헬스장에 있는 원판을 정할 수 있어요.
     <br><b>워밍업 자동</b>(운동 폼)이나 카드의 첫 <b>+ 워밍업</b>은 1세트 무게를 보고 워밍업을 한 번에 짜요(바벨은 빈 바 → 40% → 60% → 80%).
     <br><b>날짜 옮기기</b>: 다른 날에 잘못 적었으면 카드 아래 <b>날짜 옮기기</b>(슈퍼세트는 묶음째), 식단 줄의 달력 버튼, 기록 탭 달력의 <b>다른 날로 옮기기</b>(그 날 운동 전부)로 옮겨요.
@@ -2658,6 +2697,7 @@ const HELP = [
     <br>가장 빠른 길은 <b>사진으로 기록하기</b>예요. 이름을 비워 두고 사진을 고르면 무슨 음식인지 알아서 찾아 넣어요.
     <br>사진은 이 기기 밖으로 나가지 않아요. 처음 한 번만 AI 모델(약 50MB)을 받아요.
     <br>식판·상차림처럼 음식이 여럿인 사진은 <b>찾은 음식 목록</b>이 먼저 떠요. 틀린 줄은 이름을 눌러 고치고 ✕로 빼고, 빠진 반찬은 사진을 톡 치면 더해져요. <b>넣기</b>를 눌러야 기록에 들어가요.
+    이름을 고칠 때 몇 글자만 쳐도 아래에 음식 후보가 떠요. 고친 이름은 <b>그 자리만 따로 배워서</b> 다음부터 같은 반찬을 더 잘 맞혀요.
     <br>양은 사진으로 알 수 없어서 <b>지난번 먹은 양</b>으로 넣어요. 다르면 숫자만 고치면 돼요.
     <br>음식 이름은 몇 글자만 쳐도 아래에 후보가 떠요(자주 먹은 음식이 위, '가ㅈ'처럼 치는 중이어도). 누르면 지난번 양까지 채워져요.
     <br>지난 식단을 그대로 가져오려면 <b>기록</b> 탭 달력에서 그 날을 누르고 <b>↩ 오늘 식단으로 불러오기</b>.
@@ -3848,6 +3888,7 @@ function updateExHint() {
   }
   // 지난번 세트 모양대로 표를 채운다 (다 채웠으면 한 단위씩 올려서). 직접 만진 표는 그대로.
   if (!restTouched && document.activeElement !== $('#exRest')) $('#exRest').innerHTML = restOptions(restFor(name));
+  renderRestFab();                 // 폼의 운동이 바뀌면 ⏱ 버튼의 시간도 바뀐다 (사용자 요구)
   // 유산소면(부위 버튼으로 고른 것 포함) 표가 시간·거리로 — "모든 세트 같게"는 쓰지 않는다
   const cardio = (partPick ?? (name ? partOf(name) : null)) === '유산소';
   if (cardio && formUniform && !perSetTouched) formUniform = false;
@@ -4323,9 +4364,20 @@ function foodCandidates(q) {
   }
   return out;
 }
-function renderFoodSuggest() {
-  const input = $('#foodName');
-  const box = $('#foodSuggest');
+// 자동완성이 붙는 칸은 둘이다: 식단 폼의 이름 칸('food')과 식판 검토 화면에서 이름을 고치는 칸('scan').
+// 검토 화면에도 붙인 이유 — 급식 식판은 자동 추측이 자주 틀려서(진짜 식판 사진에서 담긴 것이
+// 후보 3개 안에 든 상자가 1/7) **이름을 사람이 고르는 것이 이 기능의 핵심**인데, 거기만 전체를
+// 손으로 쳐야 했다. 열린 줄은 한 번에 하나라서 #scanSuggest도 화면에 하나뿐이다.
+let suggestKind = 'food';
+function suggestEls(kind = suggestKind) {
+  return kind === 'scan'
+    ? { input: $('.scan-type'), box: $('#scanSuggest') }
+    : { input: $('#foodName'), box: $('#foodSuggest') };
+}
+function renderFoodSuggest(kind = suggestKind) {
+  suggestKind = kind;
+  const { input, box } = suggestEls(kind);
+  if (!input || !box) return;
   const q = foodName(input.value);
   let items = document.activeElement === input ? foodCandidates(q) : [];
   if (items.length === 1 && foodName(items[0].name) === q) items = [];   // 이미 다 친 이름 하나뿐이면 안 띄운다
@@ -4339,16 +4391,20 @@ function renderFoodSuggest() {
       <span>${esc(f.name)}</span>${info ? `<small>${esc(info)}</small>` : ''}</button>`;
   }).join('');
 }
-function hideFoodSuggest() {
+function hideFoodSuggest(kind = suggestKind) {
   foodSuggestItems = [];
   foodSuggestActive = -1;
-  $('#foodSuggest').hidden = true;
-  $('#foodName').setAttribute('aria-expanded', 'false');
+  const { input, box } = suggestEls(kind);
+  if (box) box.hidden = true;
+  if (input) input.setAttribute('aria-expanded', 'false');
 }
 // 고르면 이름을 채우고, 먹어 본 음식이면 지난번 양도 채운다(칼로리는 표로 다시 계산 — 표에 없으면 지난번 칼로리).
 function pickFood(i) {
   const f = foodSuggestItems[i];
   if (!f) return;
+  if (suggestKind === 'scan') {        // 검토 화면: 양·칼로리까지 scanSetName이 채우고 줄을 닫는다
+    return scanSetName(Number(suggestEls('scan').input?.dataset.scanType ?? -1), f.name);
+  }
   $('#foodName').value = f.name;
   if (f.meal?.amount && !$('#foodAmount').value.trim()) $('#foodAmount').value = f.meal.amount;
   kcalTouched = false;
@@ -4665,7 +4721,7 @@ $('#workoutForm').addEventListener('click', (e) => {
   resizePerSet();
   resizePartners();
 });
-$('#exRest').addEventListener('change', () => { restTouched = true; });
+$('#exRest').addEventListener('change', () => { restTouched = true; renderRestFab(); });
 $('#ssAdd').addEventListener('click', () => addPartner());
 $('#ssBox').addEventListener('input', (e) => {
   const ds = e.target.dataset;
@@ -4777,7 +4833,17 @@ $('#restSec').addEventListener('input', (e) => {
 $('#sessionBtn').addEventListener('click', toggleSession);
 $('#restStop').addEventListener('click', stopRest);
 $('#restFab').addEventListener('click', () => startRest(Number($('#restFab').dataset.sec) || Number(state.profile.restSec) || DEFAULT_PROFILE.restSec));
-$('#restPlus').addEventListener('click', () => { restEndAt += 30000; saveUi(); drawRest(); });
+// 이번 휴식만 늘리거나 줄인다 (사용자: "어떤 날은 컨디션이 안 좋아, 그러면 임의로 30초 늘릴 수 있는 거야, 그 세트만").
+// 그 운동의 기본 휴식은 안 건드린다 — 그건 카드 접힘 안의 휴식 고르기로 바꾼다.
+// 남은 시간보다 더 줄이면 지금으로 맞춰 휴식이 끝난다(알림음 = 가라는 신호).
+function nudgeRest(ms) {
+  if (!restEndAt) return;
+  restEndAt = Math.max(Date.now(), restEndAt + ms);
+  saveUi();
+  drawRest();
+}
+$('#restPlus').addEventListener('click', () => nudgeRest(30000));
+$('#restMinus').addEventListener('click', () => nudgeRest(-30000));
 
 $('#mealPhoto').addEventListener('change', async (e) => {
   const file = e.target.files[0];
@@ -4811,20 +4877,25 @@ $('#foodProtein').addEventListener('input', () => { kcalTouched = true; });
 $('#foodName').addEventListener('input', () => { foodSuggestActive = -1; renderFoodSuggest(); });
 $('#foodName').addEventListener('focus', renderFoodSuggest);
 $('#foodName').addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('#foodName')) hideFoodSuggest(); }, 0));
-$('#foodName').addEventListener('keydown', (e) => {
-  if ($('#foodSuggest').hidden) return;
+// ↑↓ Enter ESC. 식단 폼과 검토 화면이 같이 쓴다. ESC는 목록만 닫고 **창까지 닫히지 않게** 막는다.
+function suggestKeydown(e, kind) {
+  const { box } = suggestEls(kind);
+  if (!box || box.hidden) return false;
   const n = foodSuggestItems.length;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     foodSuggestActive = e.key === 'ArrowDown' ? (foodSuggestActive + 1) % n : (foodSuggestActive <= 0 ? n - 1 : foodSuggestActive - 1);
-    renderFoodSuggest();
+    renderFoodSuggest(kind);
   } else if (e.key === 'Enter' && foodSuggestActive >= 0) {
     e.preventDefault();
     pickFood(foodSuggestActive);
   } else if (e.key === 'Escape') {
-    hideFoodSuggest();
-  }
-});
+    e.stopPropagation();
+    hideFoodSuggest(kind);
+  } else return false;
+  return true;
+}
+$('#foodName').addEventListener('keydown', (e) => suggestKeydown(e, 'food'));
 // 후보를 누르는 순간 이름 칸의 포커스가 빠지면 목록이 먼저 닫혀 버린다 — 누르는 동안 포커스를 붙잡는다
 ['pointerdown', 'mousedown'].forEach((ev) => $('#foodSuggest').addEventListener(ev, (e) => e.preventDefault()));
 $('#foodSuggest').addEventListener('click', (e) => {

@@ -78,5 +78,16 @@ export default async function (t) {
   const scanOver = await page.evaluate(() => $('#scanBody').scrollWidth - $('#scanBody').clientWidth);
   t.ok(scanOver <= 0, `검토 화면 375px 가로 스크롤 없음${scanOver > 0 ? ` (${scanOver}px 넘침)` : ''}`);
   await page.evaluate(() => closeScan());
+
+  // ── 두 번 탭하면 확대되는 것 막기 (사용자 요구) ──
+  // 손가락으로 넓히는 확대는 살려야 한다 — user-scalable=no로 막으면 접근성이 깨진다.
+  const zoom = await page.evaluate(() => ({
+    html: getComputedStyle(document.documentElement).touchAction,
+    body: getComputedStyle(document.body).touchAction,
+    meta: document.querySelector('meta[name="viewport"]').content,
+  }));
+  t.eq([zoom.html, zoom.body], ['manipulation', 'manipulation'], 'html·body가 touch-action: manipulation (두 번 탭 확대만 끈다)');
+  t.ok(!/user-scalable\s*=\s*no|maximum-scale/.test(zoom.meta), `viewport로 손가락 확대를 막지 않는다 (${zoom.meta})`);
+
   t.noErrors(page);
 }
