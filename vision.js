@@ -208,7 +208,10 @@ function labeledCrops() {
 
 // 사진 벡터 v → { auto: 이름|null, cands: [이름…] (최대 3) }
 // examples: [{ name, v }] (내 사진), head: 기본 분류기. skip: 빼고 볼 이름(방금 틀렸다고 한 것)
-function rankFoods(v, examples, head, skip = []) {
+// headV: 분류기에만 넣을 벡터. 한 장짜리 사진에서 상자를 하나 찾았을 때 **그 상자를 잘라 넣는다** —
+// 분류기는 음식 상자로 잘라 배웠다(`crop: 'box'`). 내 사진끼리 견주는 쪽(examples)은 사진 통째 벡터를
+// 저장하므로 v를 그대로 쓴다(둘을 섞으면 그쪽이 망가진다).
+function rankFoods(v, examples, head, skip = [], headV = null) {
   const skipKeys = new Set(skip.map(foodName));
   const mine = [];   // [{ name, key, score }] 이름마다 가장 닮은 사진 하나
   let mineAuto = null;
@@ -234,7 +237,7 @@ function rankFoods(v, examples, head, skip = []) {
   }
   const base = [];
   if (head) {
-    const q = unit(v, head.mean);
+    const q = unit(headV || v, head.mean);
     const logits = head.labels.map((_, c) => head.scale * dot(q, head.W.subarray(c * head.dim, (c + 1) * head.dim)) + (head.b[c] || 0));
     const mx = Math.max(...logits);
     const ex = logits.map((z) => Math.exp(z - mx));
@@ -263,7 +266,7 @@ function rankFoods(v, examples, head, skip = []) {
   return { auto, cands };
 }
 
-async function recognize(photoId, skip = []) {
+async function recognize(photoId, skip = [], headV = null) {
   const v = (await allVectors()).get(photoId) ?? await photoVector(photoId);
   if (!v) return { auto: null, cands: [] };
   const vecs = await allVectors();
@@ -271,7 +274,16 @@ async function recognize(photoId, skip = []) {
   labeledCrops().forEach((name, key) => {
     if (key !== photoId && !key.startsWith(photoId + '#') && vecs.has(key)) examples.push({ name, v: vecs.get(key) });
   });
-  return rankFoods(v, examples, await loadHead(), skip);
+  return rankFoods(v, examples, await loadHead(), skip, headV);
+}
+
+// 상자를 딱 하나 찾았으면 그 상자를 잘라 분류기에 넣을 벡터를 만든다. 실패하면 null(사진 통째로 — 지금까지의 길).
+async function headVectorFor(photoId, box) {
+  try {
+    return await (await loadVision()).embed(await cropPhoto(photoId, [box.x, box.y, box.w, box.h]));
+  } catch {
+    return null;
+  }
 }
 
 // 사진의 한 조각(잘라 낸 blob)으로 이름을 정한다. 벡터는 저장하지 않는다 — 넣을 때 learnCrop이 저장한다
@@ -401,7 +413,7 @@ async function visionStart(photoId) {
   visionProgress = (pct) => {
     if (visionState?.mode === 'loading' && visionState.photo === photoId) setVision({ ...visionState, pct: pct >= 1 ? null : pct });
   };
-  let res;
+  let res, one = null;          // one: 딱 하나 찾은 상자 (다시 찾을 때도 같은 조각을 쓰려고 밖에 둔다)
   try {
     await loadVision();
     if (visionState?.photo !== photoId) return;
@@ -415,7 +427,12 @@ async function visionStart(photoId) {
       return;
     }
     setVision({ mode: 'loading', photo: photoId, pct: null });
-    res = await recognize(photoId);
+    // 상자가 하나면 그 상자를 잘라 분류기에 넣는다. 같은 사진 69,475장에서 첫 추측 52.6% → 76.0%,
+    // 확신도 0.6으로 저절로 넣은 것의 정답률 73.4% → 96.7% (분류기를 상자 기준으로 바꿨으면 넣는 것도 같아야 한다).
+    one = boxes.length === 1 ? boxes[0] : null;
+    const headV = one ? await headVectorFor(photoId, one) : null;
+    if (visionState?.photo !== photoId || pendingPhoto !== photoId) return;
+    res = await recognize(photoId, [], headV);
   } catch {
     if (visionState?.photo === photoId) setVision({ mode: 'error', photo: photoId });
     return;
@@ -428,11 +445,11 @@ async function visionStart(photoId) {
     save();
     resetMealForm();
     render();
-    setVision({ mode: 'done', photo: photoId, meal, cands: res.cands });
+    setVision({ mode: 'done', photo: photoId, meal, cands: res.cands, box: one });
   } else if (res.cands.length) {
-    setVision({ mode: 'pick', photo: photoId, cands: res.cands });
+    setVision({ mode: 'pick', photo: photoId, cands: res.cands, box: one });
   } else {
-    setVision({ mode: 'new', photo: photoId });
+    setVision({ mode: 'new', photo: photoId, box: one });
     $('#foodName').focus();
   }
 }
@@ -465,8 +482,13 @@ async function visionWrong() {
   $('#photoName').textContent = '✓ 첨부됨';
   const skip = [...(s.skip || []), s.meal.name];
   let cands = [];
-  try { cands = (await recognize(s.photo, skip)).cands; } catch { /* 후보 없이 이름만 적게 */ }
-  setVision(cands.length ? { mode: 'pick', photo: s.photo, cands, skip } : { mode: 'new', photo: s.photo, skip });
+  try {
+    const headV = s.box ? await headVectorFor(s.photo, s.box) : null;   // 처음 찾을 때와 같은 조각으로
+    cands = (await recognize(s.photo, skip, headV)).cands;
+  } catch { /* 후보 없이 이름만 적게 */ }
+  setVision(cands.length
+    ? { mode: 'pick', photo: s.photo, cands, skip, box: s.box }
+    : { mode: 'new', photo: s.photo, skip, box: s.box });
   if (!cands.length) $('#foodName').focus();
 }
 

@@ -241,6 +241,35 @@ export default async function (t) {
   t.eq((await D.evaluate(() => visionState.cands)).slice().sort(), ['된장찌개', '비빔밥'], '후보는 두 음식');
   t.noErrors(D);
 
+  // ── 상자가 하나면 그 상자를 잘라 분류기에 넣는다 ──
+  // 분류기는 음식 상자로 잘라 배웠다(crop: 'box'). 사진 통째로 넣으면 배운 모양과 달라
+  // 같은 사진 69,475장에서 첫 추측 52.6%, 확신도 0.6 자동분의 정답률이 73.4%까지 떨어진다(상자로 넣으면 96.7%).
+  // 가짜 엔진은 사진 왼쪽·오른쪽 색을 섞어 숫자를 만든다 — 초록|노랑 사진은 통째로는 반반(후보),
+  // 초록 쪽만 자르면 초록 하나(자동)다. 그래서 자동으로 들어갔으면 잘라 넣었다는 뜻.
+  const K = await t.open({ init: { fn: fake, arg: { head: true, detect: [[0.02, 0, 0.4, 1]] } } });
+  await tab(K, 'meals');
+  await pickPhoto(K, GREEN, YELLOW);
+  await K.click('[data-vision="on"]');
+  t.ok(await until(K, 'done'), '상자를 잘라 넣으니 반반 사진도 확실해짐 (사진 통째로면 후보에서 멈춘다)');
+  t.eq((await meals(K))[0].name, '비빔밥', '상자 안(초록)의 음식으로 — 사진 전체의 섞인 색이 아니라');
+  t.eq(await K.evaluate(() => [visionState.box.x, visionState.box.w]), [0.02, 0.4],
+    '찾은 상자를 남긴다 ("다른 음식이에요"로 다시 찾을 때 같은 조각을 쓴다)');
+  await K.click('[data-vision="wrong"]');
+  await K.waitForFunction(() => ['pick', 'new'].includes(visionState?.mode), null, { timeout: 3000 });
+  t.eq(await K.evaluate(() => visionState.box?.w ?? null), 0.4, '다시 찾은 뒤에도 상자가 남아 있다');
+  t.eq(await K.evaluate(() => visionState.mode), 'new',
+    '상자가 초록 하나뿐이라 비빔밥을 빼면 남는 후보가 없다 (사진 통째였다면 노랑이 섞여 된장찌개가 떴다)');
+  t.noErrors(K);
+
+  // 상자가 없으면(검출기 꺼짐·못 찾음) 지금까지처럼 사진 통째로
+  const L = await t.open({ init: { fn: fake, arg: { head: true } } });
+  await tab(L, 'meals');
+  await pickPhoto(L, GREEN, YELLOW);
+  await L.click('[data-vision="on"]');
+  t.ok(await until(L, 'pick'), '상자를 못 찾으면 사진 통째로 (예전 그대로)');
+  t.eq(await L.evaluate(() => visionState.box ?? null), null, '남길 상자도 없다');
+  t.noErrors(L);
+
   // ── 실제 기본 분류기 (food-vision.json, tools/train_food_vision.py가 만든다) ──
   const real = JSON.parse(readFileSync(join(ROOT, 'food-vision.json'), 'utf8'));
   t.eq(real.model, 'onnx-community/dinov2-small', 'food-vision.json은 앱과 같은 모델로 학습');
