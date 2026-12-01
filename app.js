@@ -4397,9 +4397,14 @@ function renderFoodSuggest(kind) {
 // 검토 화면은 창 안(overflow-y: auto)이라 아래가 잘렸다 — 식판은 줄이 5~7개라 아래쪽 줄이 흔하고,
 // 휴대폰은 키보드가 아래를 더 가린다. 아래쪽 줄에서 후보가 한 줄만 보이던 것을 고친 것.
 function fitSuggest(kind, input, box) {
-  const host = kind === 'scan'
-    ? $('#scanBody').getBoundingClientRect()
-    : { top: 0, bottom: window.innerHeight };
+  // 휴대폰은 키보드가 화면 아래를 덮는데 innerHeight는 그대로다 — visualViewport가 실제로 보이는 높이다.
+  // getBoundingClientRect는 레이아웃 뷰포트 기준이고, visualViewport.offsetTop이 그 안에서 실제로 보이는 자리다.
+  const vv = window.visualViewport;
+  const seen = vv ? { top: vv.offsetTop, bottom: vv.offsetTop + vv.height } : { top: 0, bottom: window.innerHeight };
+  const sheet = kind === 'scan' ? $('#scanBody')?.getBoundingClientRect() : null;
+  const host = sheet
+    ? { top: Math.max(sheet.top, seen.top), bottom: Math.min(sheet.bottom, seen.bottom) }
+    : seen;
   const ir = input.getBoundingClientRect();
   const below = host.bottom - ir.bottom - 8;
   const above = ir.top - host.top - 8;
