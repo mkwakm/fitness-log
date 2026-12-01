@@ -77,7 +77,35 @@ export default async function (t) {
   t.eq(sc.small, [], '검토 화면: 40px 미만 버튼 없음');
   const scanOver = await page.evaluate(() => $('#scanBody').scrollWidth - $('#scanBody').clientWidth);
   t.ok(scanOver <= 0, `검토 화면 375px 가로 스크롤 없음${scanOver > 0 ? ` (${scanOver}px 넘침)` : ''}`);
-  await page.evaluate(() => closeScan());
+
+  // 아래쪽 줄의 이름 자동완성이 창 밖으로 잘리면 안 된다 (식판은 줄이 5~7개라 아래쪽이 흔하고,
+  // 휴대폰은 키보드가 아래를 더 가린다). 자리가 없으면 목록이 칸 위로 뒤집힌다 — fitSuggest.
+  const fit = await page.evaluate(() => {
+    startScan('p1', Array.from({ length: 6 }, (_, i) => ({ x: 0.05 + (i % 2) * 0.45, y: 0.05 + Math.floor(i / 2) * 0.3, w: 0.3, h: 0.25 })));
+    scan.rows.forEach((r) => { r.busy = false; r.name = ''; });
+    renderScan();
+    const body = $('#scanBody');
+    body.scrollTop = body.scrollHeight;
+    $('[data-scan-name="5"]').click();
+    const inp = $('[data-scan-type="5"]');
+    inp.focus();
+    inp.value = '갈';
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    const sg = $('#scanSuggest'), box = sg.getBoundingClientRect(), bb = body.getBoundingClientRect();
+    const all = [...sg.querySelectorAll('[data-food-pick]')];
+    return {
+      n: all.length,
+      up: sg.classList.contains('up'),
+      // 목록 상자 자체가 창 안에 들어와 있는지 (속에서 스크롤되는 건 정상이라 항목 수로 보지 않는다)
+      over: Math.round(Math.max(0, box.bottom - bb.bottom, bb.top - box.top)),
+      seen: all.filter((e) => { const r = e.getBoundingClientRect(); return r.top >= bb.top - 1 && r.bottom <= bb.bottom + 1; }).length,
+    };
+  });
+  t.ok(fit.n >= 3, `아래쪽 줄에서도 후보가 여럿 (${fit.n}개)`);
+  t.eq(fit.over, 0, '검토 화면 맨 아래 줄의 후보 목록이 창 밖으로 안 나감');
+  t.ok(fit.up, '자리가 없으면 목록이 이름 칸 **위로** 뒤집힌다');
+  t.ok(fit.seen >= 3, `뒤집은 뒤 후보가 여러 개 보인다 (${fit.seen}개)`);
+  await page.evaluate(() => { hideFoodSuggest('scan'); closeScan(); });
 
   // ── 두 번 탭하면 확대되는 것 막기 (사용자 요구) ──
   // 손가락으로 넓히는 확대는 살려야 한다 — user-scalable=no로 막으면 접근성이 깨진다.

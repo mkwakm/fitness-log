@@ -16,6 +16,11 @@ export default async function (t) {
     .filter((id) => !ids.has(id));
   t.eq(missing, [], "$('#id')로 찾는 요소가 다 있음 (index.html + JS가 그리는 것)");
 
+  // 자동완성은 식단 폼과 식판 검토 화면이 나눠 쓴다. 어느 칸인지를 **늘 적어서** 불러야 한다 —
+  // 빼면 전역(suggestKind)에 기대게 되고, 검토 화면이 'scan'으로 바꿔 둔 채 끝나면 식단 폼이 죽는다.
+  const bare = [...app.matchAll(/(?:^|[^.\w])(renderFoodSuggest|hideFoodSuggest)\(\s*\)/gm)].map((m) => m[1]);
+  t.eq(bare, [], '자동완성을 부를 때 어느 칸인지(food·scan)를 빼먹지 않음');
+
   // 검출기 머리의 모양 (깨진 채 올라가면 식판 스캔이 조용히 꺼진다 — detect.js가 빈 목록을 준다)
   const det = JSON.parse(read('food-detect.json'));
   const gdim = Number(det.hidden) || det.dim;

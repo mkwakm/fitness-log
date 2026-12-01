@@ -493,7 +493,7 @@ function resetMealForm() {
   $('#mealPhoto').value = '';
   pendingPhoto = null;
   kcalTouched = false;
-  hideFoodSuggest();
+  hideFoodSuggest('food');
 }
 
 // ---------- 소모 칼로리 ----------
@@ -4368,13 +4368,13 @@ function foodCandidates(q) {
 // 검토 화면에도 붙인 이유 — 급식 식판은 자동 추측이 자주 틀려서(진짜 식판 사진에서 담긴 것이
 // 후보 3개 안에 든 상자가 1/7) **이름을 사람이 고르는 것이 이 기능의 핵심**인데, 거기만 전체를
 // 손으로 쳐야 했다. 열린 줄은 한 번에 하나라서 #scanSuggest도 화면에 하나뿐이다.
-let suggestKind = 'food';
-function suggestEls(kind = suggestKind) {
+let suggestKind = 'food';     // pickFood가 "방금 그린 목록이 어느 칸 것인지" 알아야 해서 남긴다
+function suggestEls(kind) {
   return kind === 'scan'
     ? { input: $('.scan-type'), box: $('#scanSuggest') }
     : { input: $('#foodName'), box: $('#foodSuggest') };
 }
-function renderFoodSuggest(kind = suggestKind) {
+function renderFoodSuggest(kind) {
   suggestKind = kind;
   const { input, box } = suggestEls(kind);
   if (!input || !box) return;
@@ -4390,8 +4390,29 @@ function renderFoodSuggest(kind = suggestKind) {
     return `<button type="button" role="option" class="suggest-item${i === foodSuggestActive ? ' on' : ''}" data-food-pick="${i}" aria-selected="${i === foodSuggestActive}">
       <span>${esc(f.name)}</span>${info ? `<small>${esc(info)}</small>` : ''}</button>`;
   }).join('');
+  if (items.length) fitSuggest(kind, input, box);
 }
-function hideFoodSuggest(kind = suggestKind) {
+
+// 목록이 칸 아래에 다 안 들어가면 **위로 뒤집고**, 그래도 넘치면 높이를 줄인다.
+// 검토 화면은 창 안(overflow-y: auto)이라 아래가 잘렸다 — 식판은 줄이 5~7개라 아래쪽 줄이 흔하고,
+// 휴대폰은 키보드가 아래를 더 가린다. 아래쪽 줄에서 후보가 한 줄만 보이던 것을 고친 것.
+function fitSuggest(kind, input, box) {
+  const host = kind === 'scan'
+    ? $('#scanBody').getBoundingClientRect()
+    : { top: 0, bottom: window.innerHeight };
+  const ir = input.getBoundingClientRect();
+  const below = host.bottom - ir.bottom - 8;
+  const above = ir.top - host.top - 8;
+  box.classList.remove('up');
+  box.style.maxHeight = '';
+  // CSS 상한(.suggest의 max-height)이 걸린 **실제 높이**로 견준다. 속 내용 높이(scrollHeight)로 보면
+  // 목록 안에서 스크롤될 뿐인데도 넘친다고 보고 쓸데없이 줄인다.
+  const tall = box.getBoundingClientRect().height;
+  if (tall > below && above > below) box.classList.add('up');
+  const room = Math.floor(box.classList.contains('up') ? above : below);
+  if (tall > room) box.style.maxHeight = `${Math.max(72, room)}px`;
+}
+function hideFoodSuggest(kind) {
   foodSuggestItems = [];
   foodSuggestActive = -1;
   const { input, box } = suggestEls(kind);
@@ -4415,7 +4436,7 @@ function pickFood(i) {
     kcalTouched = true;
     updateMealHint();
   }
-  hideFoodSuggest();
+  hideFoodSuggest('food');
   $('#foodAmount').focus();
 }
 
@@ -4874,9 +4895,12 @@ $('#foodName').addEventListener('input', updateMealHint);
 $('#foodAmount').addEventListener('input', updateMealHint);
 $('#foodKcal').addEventListener('input', () => { kcalTouched = true; updateMealHint(); });
 $('#foodProtein').addEventListener('input', () => { kcalTouched = true; });
-$('#foodName').addEventListener('input', () => { foodSuggestActive = -1; renderFoodSuggest(); });
-$('#foodName').addEventListener('focus', renderFoodSuggest);
-$('#foodName').addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('#foodName')) hideFoodSuggest(); }, 0));
+// 어느 칸인지를 **늘 적어서 부른다**. 빼면 전역 suggestKind에 기대게 되는데, 검토 화면이 'scan'으로
+// 바꿔 둔 채 끝나면 식단 폼이 없는 #scanSuggest를 그리려 한다. (focus에 함수를 그대로 걸면 Event가
+// kind로 들어가서 우연히 살아났다 — 그런 식으로 버티게 두지 않는다.)
+$('#foodName').addEventListener('input', () => { foodSuggestActive = -1; renderFoodSuggest('food'); });
+$('#foodName').addEventListener('focus', () => renderFoodSuggest('food'));
+$('#foodName').addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('#foodName')) hideFoodSuggest('food'); }, 0));
 // ↑↓ Enter ESC. 식단 폼과 검토 화면이 같이 쓴다. ESC는 목록만 닫고 **창까지 닫히지 않게** 막는다.
 function suggestKeydown(e, kind) {
   const { box } = suggestEls(kind);

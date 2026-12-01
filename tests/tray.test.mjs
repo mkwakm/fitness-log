@@ -244,6 +244,26 @@ export default async function (t) {
   // 머리가 없거나 깨져 있으면 조용히 한 장짜리로
   const G = await t.open({ init: { fn: fake, arg: { detectHead: 'data:application/json,{"oops":1}' } } });
   t.eq(await G.evaluate(() => detectBoxes('nope')), [], '검출기가 깨졌으면 빈 목록');
+  // ── 검토 화면을 쓴 뒤에도 식단 폼 자동완성이 살아 있어야 한다 ──
+  // 자동완성 엔진을 둘이 나눠 쓰면서 "지금 어느 칸인지"를 전역에 두었다. 검토 화면이 'scan'으로
+  // 바꿔 둔 채 끝나면, 그 뒤 식단 폼이 #scanSuggest(없는 것)를 그리려 해서 목록이 영영 안 떴다.
+  const P = await t.open({ init: { fn: fake } });
+  await tab(P, 'meals');
+  await P.evaluate(() => startScan('p1', [{ x: 0.05, y: 0.05, w: 0.3, h: 0.3 }, { x: 0.5, y: 0.5, w: 0.3, h: 0.3 }]));
+  await P.click('[data-scan-name="0"]');
+  await P.fill('[data-scan-type="0"]', '김치찌');
+  await P.waitForFunction(() => !$('#scanSuggest').hidden, null, { timeout: 3000 });
+  await P.click('#scanClose');
+  t.eq(await P.evaluate(() => suggestKind), 'scan', '검토 화면을 닫아도 마지막으로 그린 칸은 scan으로 남는다');
+  // focus 이벤트가 kind를 씻어 주는 것에 기대지 않는다 — 칸을 채우고 **직접** 그려 본다
+  await P.evaluate(() => { $('#foodName').value = '김치찌'; $('#foodName').focus(); renderFoodSuggest('food'); });
+  t.ok(!(await P.locator('#foodSuggest').isHidden()), '검토 화면을 쓴 뒤에도 식단 폼 자동완성이 뜬다');
+  t.ok((await P.$$eval('#foodSuggest [data-food-pick] span', (x) => x.map((e) => e.textContent))).includes('김치찌개'),
+    '후보도 제대로 나온다');
+  await P.click('#foodSuggest [data-food-pick="0"]');
+  t.ok((await P.inputValue('#foodName')).startsWith('김치'), '골라서 식단 폼 이름 칸에 들어간다 (검토 화면 쪽으로 새지 않는다)');
+  t.noErrors(P, '검토 화면 뒤 식단 폼');
+
   // ── 이름 칸 자동완성 ──
   // 급식 식판은 자동 추측이 자주 틀려서(담긴 것이 후보 3개 안에 든 상자가 1/7) 이름을 사람이 고르는 게
   // 이 기능의 핵심인데, 검토 화면만 전체를 손으로 쳐야 했다.
