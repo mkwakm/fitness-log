@@ -422,8 +422,12 @@ async function visionStart(photoId) {
     const boxes = typeof detectBoxes === 'function' ? await detectBoxes(photoId) : [];
     if (visionState?.photo !== photoId || pendingPhoto !== photoId) return;
     if (boxes.length >= 2) {
+      // 음식이 여럿인 사진은 **통째로 배우면 안 된다** — 검토 화면을 띄우든 말든 여기서 표시해 둔다
+      scannedPhotos.add(photoId);
       setVision(null);                                   // 폼의 결과 칸 대신 검토 화면이 맡는다
-      startScan(photoId, boxes);
+      // 보는 데 2~4초가 걸린다. 그 사이에 이름을 쳐 넣었으면 그 뜻을 따른다 —
+      // 다 친 이름을 검토 화면이 덮어 버리면 친 것이 날아간다(사진은 폼에 붙은 채로 남는다).
+      if (!$('#foodName').value.trim()) startScan(photoId, boxes);
       return;
     }
     setVision({ mode: 'loading', photo: photoId, pct: null });

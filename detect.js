@@ -12,12 +12,9 @@ const DETECT = {
 };
 
 let detectHead;        // undefined = 아직 안 읽음, null = 없음
-async function loadDetectHead() {
-  if (detectHead !== undefined) return detectHead;
-  detectHead = null;
-  if (!DETECT.url) return null;
+// 받은 JSON을 쓸 수 있는 모양으로. 안 맞으면 null — 다시 받아도 그대로라 그때는 기억해도 된다.
+function parseDetectHead(h) {
   try {
-    const h = await (await fetch(DETECT.url)).json();
     const dim = Number(h?.dim);
     if (h?.input !== DETECT.input || !dim || !Array.isArray(h.mean) || h.mean.length !== dim || !Array.isArray(h.b)) return null;
     const f32 = (b64) => new Float32Array(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
@@ -31,12 +28,32 @@ async function loadDetectHead() {
       W1 = f32(h.W1);
       if (W1.length !== dim * hidden) return null;
     }
-    detectHead = { dim, gdim, hidden, W, b: h.b, W1, b1: h.b1, mean: Float32Array.from(h.mean) };
     // 학습이 홀드아웃으로 고른 기준값이 적혀 있으면 그걸 쓴다 (DETECT의 기본값은 머리가 없을 때용)
     if (typeof h.foodness === 'number') DETECT.foodness = h.foodness;
     if (typeof h.iou === 'number') DETECT.iou = h.iou;
-  } catch { /* 없거나 깨졌으면 한 장짜리 흐름으로 (오프라인·옛 캐시에서 실제로 생긴다) */ }
-  return detectHead;
+    return { dim, gdim, hidden, W, b: h.b, W1, b1: h.b1, mean: Float32Array.from(h.mean) };
+  } catch {
+    return null;
+  }
+}
+
+let detectHeadP = null;   // 받는 중인 약속. 사진을 잇따라 고르면 겹쳐 불리므로 한 번만 받는다
+
+async function loadDetectHead() {
+  if (detectHead !== undefined) return detectHead;
+  if (!DETECT.url) return (detectHead = null);
+  // **못 받은 것은 기억하지 않는다.** 예전엔 받기 전에 null을 박아 둬서, 한 번 끊기면
+  // (지하철·비행기 모드) 그 세션 내내 검출기가 꺼진 채였다. 다음 사진에서 다시 받아 본다.
+  detectHeadP ??= (async () => {
+    try {
+      const res = await fetch(DETECT.url);
+      if (!res.ok) throw new Error(String(res.status));
+      detectHead = parseDetectHead(await res.json());     // 모양이 틀리면 null로 굳는다
+    } catch { /* 없거나 못 받았다 — undefined 그대로 두어 다음에 다시 받는다 */ }
+    detectHeadP = null;
+    return detectHead ?? null;
+  })();
+  return detectHeadP;
 }
 
 // 긴 변을 size에 맞추고 짧은 쪽 여백은 가운데로 (사진을 찌그러뜨리지 않는다)

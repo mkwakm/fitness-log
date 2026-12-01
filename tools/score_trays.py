@@ -221,7 +221,9 @@ def score(sweep=False, apply=False):
         d['foodness'], d['iou'] = f, i
         with open(DETECT_JSON, 'w', encoding='utf-8') as fp:
             json.dump(d, fp, ensure_ascii=False, separators=(',', ':'))
-        log(f'→ {DETECT_JSON} 의 foodness·iou 를 {f}·{i} 로 적었습니다 (detect.js의 DETECT도 맞출 것)')
+        log(f'→ {DETECT_JSON} 의 foodness·iou 를 {f}·{i} 로 적었습니다.')
+        log('  detect.js의 DETECT는 안 고쳐도 됩니다 — 머리에 적힌 값이 읽을 때 DETECT를 덮습니다'
+            '(parseDetectHead). DETECT의 기본값은 머리가 없을 때만 씁니다.')
 
 
 def selftest():

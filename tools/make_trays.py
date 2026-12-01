@@ -9,7 +9,7 @@ AI Hub 74번 사진에는 사진마다 접시 상자(class 0)와 음식 상자(c
 
 사진 원본과 합성 결과는 커밋하지 않는다(tools/aihub/는 gitignore). AI Hub 데이터는 재배포 금지.
 """
-import argparse, io, json, os, random, sys, time, zipfile
+import argparse, io, json, math, os, random, sys, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -171,11 +171,14 @@ def paste(canvas, piece, rect, rng, boxes):
         nw, nh = max(12, round(iw * k)), max(12, round(ih * k))
         x, y, w, h = x + (w - nw) // 2, y + (h - nh) // 2, nw, nh
     img = img.resize((w, h), Image.BICUBIC)
+    fx, fy, fw, fh = food                       # 조각 안에서 음식이 차지하는 자리 (0~1)
     if rng.random() < 0.5:
-        img = img.rotate(rng.uniform(-8, 8), resample=Image.BICUBIC, expand=True)
+        ang = rng.uniform(-8, 8)
+        w0, h0 = w, h
+        img = img.rotate(ang, resample=Image.BICUBIC, expand=True)
         w, h = img.size
+        fx, fy, fw, fh = rotate_box((fx, fy, fw, fh), ang, w0, h0, w, h)
     canvas.paste(img, (x, y), img)
-    fx, fy, fw, fh = food
     bx, by = (x + fx * w) / SIZE, (y + fy * h) / SIZE
     bw, bh = (fw * w) / SIZE, (fh * h) / SIZE
     bx, by = max(0.0, bx), max(0.0, by)
@@ -338,10 +341,40 @@ def prep448(im):
     return a.transpose(2, 0, 1)
 
 
+# 조각을 돌리면 캔버스가 커지고 음식도 같이 돈다. 네 모서리를 돌려 새 자리(축에 나란한 상자)를 다시 잰다.
+# 예전엔 옛 비율을 그대로 썼다 — 돌린 조각의 상자가 어긋나 학습 라벨에 잡음이 섞였다.
+# PIL rotate는 y축이 아래인 화면 좌표에서 **반시계**로 돈다(tools로 실제 재서 확인).
+def rotate_box(box, angle, w0, h0, w1, h1):
+    fx, fy, fw, fh = box
+    t = math.radians(angle)
+    cs, sn = math.cos(t), math.sin(t)
+    xs, ys = [], []
+    for ux, uy in ((fx, fy), (fx + fw, fy), (fx, fy + fh), (fx + fw, fy + fh)):
+        dx, dy = ux * w0 - w0 / 2, uy * h0 - h0 / 2
+        xs.append((dx * cs + dy * sn) + w1 / 2)
+        ys.append((-dx * sn + dy * cs) + h1 / 2)
+    return min(xs) / w1, min(ys) / h1, (max(xs) - min(xs)) / w1, (max(ys) - min(ys)) / h1
+
+
 def parts_done(out_dir):
     if not os.path.isdir(out_dir):
         return 0
     return len([f for f in os.listdir(out_dir) if f.startswith('part-') and f.endswith('.npz')])
+
+
+def images_done(out_dir):
+    """이미 숫자로 바꿔 둔 장 수. part 수 x CHUNK로 세면 **어긋난다** — 칸이 안 나와 건너뛴 장이 있고
+       마지막 part는 CHUNK보다 작다. 저장해 둔 img 번호에서 읽는다(그래야 이어 해도 안 빠진다)."""
+    import numpy as np
+    if not os.path.isdir(out_dir):
+        return 0
+    last = -1
+    for fn in sorted(os.listdir(out_dir)):
+        if fn.startswith('part-') and fn.endswith('.npz'):
+            with np.load(os.path.join(out_dir, fn)) as z:
+                if len(z['img']):
+                    last = max(last, int(z['img'].max()))
+    return last + 1
 
 
 def make(n, seed, out_dir=OUT_DIR, preview=0, preview_dir=None):
@@ -369,7 +402,7 @@ def make(n, seed, out_dir=OUT_DIR, preview=0, preview_dir=None):
         return
     os.makedirs(out_dir, exist_ok=True)
     sess = load_model()
-    start = parts_done(out_dir) * CHUNK
+    start = images_done(out_dir)
     if start:
         log(f'이미 해 둔 {start}장은 건너뜁니다')
     buf = {'X': [], 'f': [], 'ltrb': [], 'img': [], 'lay': []}
@@ -424,6 +457,30 @@ def selftest():
     mid = (GRID // 2) * GRID + GRID // 2
     assert abs(ltrb[mid].sum() - 2 * 0.5 * GRID) < 1.0, ltrb[mid]
     assert compose(random.Random(1), pieces, 'empty')[1] == []
+
+    # rotate_box: 실제로 돌린 그림의 알파 상자와 맞아야 한다 (부호를 추측하지 않고 확인한다).
+    # **가운데 상자로 재면 안 된다** — 돌려도 거의 안 움직여서 옛 버그(옛 비율 그대로)도 통과한다.
+    # 구석 상자가 많이 움직이므로 그걸로 본다.
+    from PIL import Image
+    for ang in (-8, -3, 0, 5, 8):
+        for box in ((0.05, 0.06, 0.3, 0.25), (0.25, 0.3, 0.4, 0.35)):
+            w0, h0 = 600, 400          # 크게 재야 픽셀 반올림(1px)이 묻힌다
+            mark = Image.new('RGBA', (w0, h0), (0, 0, 0, 0))
+            l, t2 = round(box[0] * w0), round(box[1] * h0)
+            mark.paste(Image.new('RGBA', (round(box[2] * w0), round(box[3] * h0)), (255, 0, 0, 255)), (l, t2))
+            out = mark.rotate(ang, resample=Image.NEAREST, expand=True)
+            w1, h1 = out.size
+            bb = out.split()[3].getbbox()                  # 실제로 칠해진 자리
+            got = rotate_box(box, ang, w0, h0, w1, h1)
+            real = (bb[0] / w1, bb[1] / h1, (bb[2] - bb[0]) / w1, (bb[3] - bb[1]) / h1)
+            assert all(abs(a - b) < 0.005 for a, b in zip(got, real)), (ang, box, got, real)
+
+    # 이어 하기: 건너뛴 장이 있어도 저장된 img 번호로 센다
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        np.savez(os.path.join(d, 'part-0000.npz'), img=np.array([0, 0, 3, 3], np.int32))
+        assert images_done(d) == 4, images_done(d)
+    assert images_done(os.path.join(tempfile.gettempdir(), '없는폴더-zzz')) == 0
     # 어떤 배치·어떤 씨앗이어도 상자는 사진 안에 있어야 한다 (붙일 때 자르지 않으면 밖으로 삐져나간다)
     for lay in LAYOUT_CODES:
         for sd in range(6):

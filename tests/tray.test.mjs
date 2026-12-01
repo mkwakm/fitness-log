@@ -296,6 +296,48 @@ export default async function (t) {
   t.eq(await I.evaluate(() => scan.rows[1].name), '표에없는내음식', '후보에 없으면 Enter가 적은 그대로 확인 (확인 버튼과 같게)');
   t.eq(await I.evaluate(() => day().meals.length), 0, '그 Enter로 식단이 추가되지는 않는다');
 
+  // ── 보는 동안 이름을 쳐 넣었으면 검토 화면이 가로채지 않는다 ──
+  // 검출에 2~4초가 걸린다. 다 친 이름을 창이 덮으면 친 것이 날아간다.
+  const J = await t.open({ init: { fn: fake, arg: { detect: [[0.05, 0.05, 0.4, 0.4], [0.5, 0.5, 0.4, 0.4]] } } });
+  await tab(J, 'meals');
+  await pickPhoto(J, RED);
+  await J.click('[data-vision="on"]');
+  await J.waitForFunction(() => !$('#scanSheet').hidden, null, { timeout: 5000 });
+  await J.evaluate(() => closeScan());
+  const jTray = await J.evaluate(() => pendingPhoto);
+  // 보는 데 2~4초가 걸리는 사이에 이름을 친 상황: 이름이 찬 채로 다시 보게 한다 (경주에 안 기대게 직접 부른다)
+  await J.fill('#foodName', '내가직접적은음식');
+  await J.evaluate(() => { scannedPhotos.clear(); return visionStart(pendingPhoto); });
+  await J.waitForFunction(() => scannedPhotos.size > 0, null, { timeout: 5000 });
+  t.ok(await J.locator('#scanSheet').isHidden(), '보는 동안 이름을 쳤으면 검토 화면이 안 뜬다');
+  t.eq(await J.inputValue('#foodName'), '내가직접적은음식', '친 이름이 그대로 남는다');
+  t.eq(await J.textContent('#photoName'), '✓ 첨부됨', '사진은 폼에 붙은 채 — 그대로 넣으면 된다');
+  await J.click('#mealForm button[type="submit"]');
+  t.eq(await J.evaluate(() => day().meals.map((m) => m.name)), ['내가직접적은음식'], '친 이름으로 들어간다');
+  t.ok(!(await untilVectors(J, (k) => k.includes(jTray), 1200)),
+    '음식이 여럿인 사진은 이름 하나로 넣어도 통째로 안 배운다 (검토 화면을 안 거쳤어도)');
+  t.noErrors(J, '보는 중에 이름 치기');
+
+  // ── 머리를 한 번 못 받아도 다음 사진에서 다시 받아 본다 ──
+  // 예전엔 받기 전에 null을 박아 둬서 한 번 끊기면 그 세션 내내 검출기가 꺼졌다.
+  const M = await t.open({ init: { fn: fake, arg: { detectHead: 'http://127.0.0.1:9/없는머리.json' } } });
+  t.eq(await M.evaluate(() => detectBoxes('nope')), [], '못 받으면 빈 목록 (한 장짜리 흐름 그대로)');
+  t.eq(await M.evaluate(() => detectHead), undefined, '못 받은 것은 기억하지 않는다 (다음에 다시 받아 본다)');
+  t.eq(await M.evaluate(() => detectHeadP), null, '받는 중 표시는 끝나면 치운다');
+  const G2 = await t.open({ init: { fn: fake, arg: { detectHead: 'data:application/json,{"oops":1}' } } });
+  await G2.evaluate(() => detectBoxes('nope'));
+  t.eq(await G2.evaluate(() => detectHead), null, '모양이 틀린 머리는 null로 굳힌다 (다시 받아도 그대로다)');
+  t.eq(await G2.evaluate(async () => {        // 같이 불러도 한 번만 받는다
+    let n = 0;
+    const real = window.fetch;
+    window.fetch = (...a) => { n += 1; return real(...a); };
+    detectHead = undefined;
+    await Promise.all([loadDetectHead(), loadDetectHead(), loadDetectHead()]);
+    window.fetch = real;
+    return n;
+  }), 1, '세 번 같이 불러도 한 번만 받는다');
+  t.noErrors(M, '머리 못 받음');
+
   t.noErrors(G, '검출기 없음');
   t.noErrors(F, '검출 → 검토 화면');
   t.noErrors(E, '상자 하나');

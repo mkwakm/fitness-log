@@ -16,6 +16,17 @@ export default async function (t) {
     .filter((id) => !ids.has(id));
   t.eq(missing, [], "$('#id')로 찾는 요소가 다 있음 (index.html + JS가 그리는 것)");
 
+  // 검출기 머리의 모양 (깨진 채 올라가면 식판 스캔이 조용히 꺼진다 — detect.js가 빈 목록을 준다)
+  const det = JSON.parse(read('food-detect.json'));
+  const gdim = Number(det.hidden) || det.dim;
+  t.eq(Buffer.from(det.W, 'base64').length, 5 * gdim * 4, 'food-detect.json: W 크기 = 5 × (hidden||dim) × 4 (foodness + ltrb 넷)');
+  t.eq([det.b.length, det.mean.length], [5, det.dim], 'food-detect.json: b는 5개, mean은 dim개');
+  t.ok(!det.hidden || (Buffer.from(det.W1, 'base64').length === det.dim * det.hidden * 4 && det.b1.length === det.hidden),
+    'food-detect.json: 두 층이면 W1 = dim × hidden, b1 = hidden개');
+  t.eq([det.input, det.patch, det.dim], [448, 14, 384], 'food-detect.json: 448 입력 · patch 14 · 384차원 (detect.js의 DETECT와 같아야 한다)');
+  t.ok(det.foodness > 0 && det.foodness < 1 && det.iou > 0 && det.iou < 1,
+    `food-detect.json: 기준값이 0~1 (foodness ${det.foodness} · iou ${det.iou})`);
+
   const files = [...sw.match(/const FILES = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   t.eq(files.filter((f) => f !== './' && !existsSync(join(ROOT, f))), [], 'sw.js가 캐시하는 파일이 다 있음');
   const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
