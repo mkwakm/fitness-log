@@ -2075,6 +2075,8 @@ function openExSheet(name) {
   exSheetName = name;
   layerOpened('ex');
   renderExSheet();
+  // 새 운동을 열면 맨 위부터. 시트 요소를 그대로 두고 속만 갈아끼워서, 안 되돌리면 앞 운동을 보던 위치에서 열린다.
+  $('#exSheetBody').scrollTop = 0;
 }
 
 function closeExSheet(fromPop = false) {
@@ -2887,6 +2889,54 @@ async function saveBackupNow() {
   else { downloadJson(state, `fitness-log-${todayStr()}.json`); markBackup(); }
 }
 
+// ---------- 운동 상세 "기록" 화면 ----------
+// 모드 셋 — lift(무게·볼륨·1RM) · body(맨몸, 횟수) · cardio(시간·거리).
+// 운동에 따라 보고 싶은 숫자가 달라서 머리 숫자·타일·그래프·표 머리가 전부 이걸 따른다.
+function exSheetMode(name, log) {
+  if (isCardioName(name) && log.some((x) => cardioMode(x.w))) return 'cardio';
+  return log.some((x) => volumeOf(x.w) > 0) ? 'lift' : 'body';
+}
+
+// 세트 하나의 총 횟수 (드롭까지)
+function setReps(s) {
+  return segsOf(s).reduce((n, g) => n + (Number(g.reps) || 0), 0);
+}
+
+// 날짜마다 대표 숫자 하나 (오래된 날부터) — 그래프·머리 숫자·늘어난 양·PR 사다리가 같이 쓴다.
+// lift는 그 날 최고 1RM, body는 그 날 최고 횟수, cardio는 그 날 합(거리 또는 시간).
+function exSeries(log, mode, field = 'km') {
+  const by = new Map();
+  for (const { date, w } of log) {
+    const v = mode === 'cardio'
+      ? (by.get(date) || 0) + (cardioMode(w) ? nonNeg(cardioSum(w)[field]) : 0)
+      : Math.max(by.get(date) || 0, 0, ...countedSets(w).map((s) =>
+        (mode === 'lift' ? oneRM(Number(s.weight) || 0, Number(s.reps) || 0) : Number(s.reps) || 0)));
+    by.set(date, Math.round(v * 100) / 100);
+  }
+  return [...by].filter(([, v]) => v > 0).sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, value]) => ({ date, value }));
+}
+
+const EX_WEEKS = 12;   // 운동 상세의 "최근 12주" 띠
+// 주마다 몇 번 했는지 — "꾸준히 했나"는 1RM 선 그래프로는 안 보인다
+function exWeekBars(dates) {
+  const end = weekStart(currentDate);
+  const weeks = [];
+  for (let i = EX_WEEKS - 1; i >= 0; i--) weeks.push(shiftDate(end, -7 * i));
+  const n = new Map(weeks.map((w) => [w, 0]));
+  for (const date of new Set(dates)) {
+    const ws = weekStart(date);
+    if (n.has(ws)) n.set(ws, n.get(ws) + 1);
+  }
+  const max = Math.max(1, ...n.values());
+  return `<div class="freq">${weeks.map((w) => {
+    const c = n.get(w);
+    return `<span class="freq-col" title="${fmtDate(w)} 주 · ${c ? `${c}번` : '안 함'}">${
+      c ? `<i style="height:${Math.max(16, Math.round((c / max) * 100))}%"></i>` : ''}</span>`;
+  }).join('')}</div>
+    <div class="freq-foot"><span>${fmtDate(weeks[0])}</span><span>${fmtDate(end)} 주</span></div>`;
+}
+
 function renderExSheet() {
   const name = exSheetName;
   const log = exerciseLog(name);
@@ -2897,75 +2947,138 @@ function renderExSheet() {
     return;
   }
 
+  const mode = exSheetMode(name, log);
+  const dates = [...new Set(log.map((x) => x.date))];        // 최근부터
+  const pr = personalBest(name);
   const sets = log.reduce((n, x) => n + countedSets(x.w).length, 0);
   const vol = log.reduce((v, x) => v + volumeOf(x.w), 0);
-  // 맨몸 운동은 볼륨이 늘 0이라 타일이 비어 보인다. 그럴 땐 총 횟수를 보여준다.
-  const reps = log.reduce((n, x) => n + countedSets(x.w).reduce((r, t) => r + segsOf(t).reduce((q, g) => q + (Number(g.reps) || 0), 0), 0), 0);
-  const pr = personalBest(name);
-  const dates = [...new Set(log.map((x) => x.date))];
-  const first = dates[dates.length - 1];
-  const points = liftHistory(name);
-  const notes = log.filter((x) => x.w.note);
+  const reps = log.reduce((n, x) => n + countedSets(x.w).reduce((r, s) => r + setReps(s), 0), 0);
+  const tot = log.reduce((a, x) => {
+    const c = cardioMode(x.w) ? cardioSum(x.w) : { min: 0, km: 0 };
+    return { min: Math.round((a.min + c.min) * 10) / 10, km: Math.round((a.km + c.km) * 100) / 100 };
+  }, { min: 0, km: 0 });
 
-  const prText = !pr ? ''
-    : pr.rm ? `최고 <b>${pr.weight} kg × ${pr.reps}회</b> <span class="muted">(1RM ${pr.rm}kg)</span>`
-    : `최고 <b>${pr.reps}회</b>`;
-  // 유산소: 총 시간·총 거리·가장 멀리, 그래프는 날마다 거리(거리를 안 적었으면 시간)
-  const cardio = isCardioName(name) && log.some((x) => cardioMode(x.w));
-  let cardioHtml = '';
-  if (cardio) {
-    const byDate = new Map();
-    log.filter((x) => cardioMode(x.w)).forEach(({ date, w }) => {
-      const c = cardioSum(w);
-      const cur = byDate.get(date) || { min: 0, km: 0 };
-      byDate.set(date, { min: cur.min + c.min, km: Math.round((cur.km + c.km) * 100) / 100 });
-    });
-    const days = [...byDate].sort((a, b) => a[0].localeCompare(b[0]));
-    const tot = days.reduce((a, [, v]) => ({ min: a.min + v.min, km: a.km + v.km }), { min: 0, km: 0 });
-    const far = days.reduce((b, [date, v]) => (v.km > (b?.km || 0) ? { date, km: v.km } : b), null);
-    const kmPts = days.filter(([, v]) => v.km > 0).map(([date, v]) => ({ date, value: v.km }));
-    const minPts = days.filter(([, v]) => v.min > 0).map(([date, v]) => ({ date, value: v.min }));
-    const useKm = kmPts.length >= 2 || (kmPts.length && minPts.length < 2);
-    const pts = useKm ? kmPts : minPts;
-    cardioHtml = `
-    <div class="tiles">
-      <div class="tile"><span class="muted">총 시간</span><strong>${Math.round(tot.min).toLocaleString()}<small> 분</small></strong></div>
-      <div class="tile"><span class="muted">총 거리</span><strong>${Math.round(tot.km * 10) / 10}<small> km</small></strong></div>
-      <div class="tile"><span class="muted">가장 멀리</span><strong>${far ? far.km : '-'}<small>${far ? ' km' : ''}</small></strong></div>
-    </div>
-    ${far ? `<p class="pr-line">가장 멀리 <b>${far.km}km</b> <span class="muted">${fmtDate(far.date)}</span></p>` : ''}
-    <h4>${useKm ? '거리' : '시간'} 그래프 <span class="muted">(전체 기간)</span></h4>
-    ${pts.length >= 2 ? lineChart(pts, { unit: useKm ? 'km' : '분', cls: 'l', fmt: (v) => (useKm ? v.toFixed(1) : String(Math.round(v))) })
-      : `<p class="muted">${pts.length ? '기록이 하나뿐이라 아직 선이 안 그려져요.' : '시간·거리를 적으면 그려져요.'}</p>`}`;
+  // 유산소는 거리를 적었을 때만 거리로 본다 (시간만 적는 사람도 있다)
+  let series = exSeries(log, mode);
+  const cardioKm = mode !== 'cardio' || series.length > 0;
+  if (!cardioKm) series = exSeries(log, mode, 'min');
+
+  const unit = mode === 'cardio' ? (cardioKm ? 'km' : '분') : mode === 'lift' ? 'kg' : '회';
+  const best = series.reduce((b, p) => (!b || p.value > b.value ? p : b), null);
+  const grew = series.length >= 2 ? Math.round((best.value - series[0].value) * 10) / 10 : null;
+
+  // ── 머리: 그 운동에서 가장 보고 싶은 숫자 하나 + 처음보다 얼마나 늘었나 ──
+  const heroLabel = mode === 'cardio' ? (cardioKm ? '가장 멀리' : '가장 오래')
+    : mode === 'lift' ? '최고 1RM' : '최고 횟수';
+  const heroSub = [best ? fmtDate(best.date) : '', mode === 'lift' && pr ? `${pr.weight}kg × ${pr.reps}회` : '']
+    .filter(Boolean).join(' · ');
+  const hero = `<div class="ex-hero">
+      <div class="ex-hero-main">
+        <span class="ex-hero-label">${heroLabel}</span>
+        <strong class="ex-hero-value">${best ? best.value.toLocaleString() : '-'}${best ? `<small>${unit}</small>` : ''}</strong>
+        ${heroSub ? `<span class="ex-hero-sub">${heroSub}</span>` : ''}
+      </div>
+      ${grew === null ? '' : `<div class="ex-hero-side">
+        ${grew === 0 ? '' : `<span class="ex-delta${grew > 0 ? '' : ' flat'}">${grew > 0 ? '+' : ''}${grew.toLocaleString()}${unit}</span>`}
+        <span class="muted">처음 ${series[0].value.toLocaleString()}${unit}</span>
+      </div>`}
+    </div>`;
+
+  const tiles = mode === 'cardio'
+    ? [['총 시간', Math.round(tot.min).toLocaleString(), '분'],
+      ['총 거리', (Math.round(tot.km * 10) / 10).toLocaleString(), 'km'],
+      ['평균 페이스', paceText(tot.min, tot.km) || '-', '']]
+    : mode === 'lift'
+      ? [['총 세트', sets.toLocaleString(), ''],
+        ['총 볼륨', Math.round(vol).toLocaleString(), 'kg'],
+        ['한 번 평균', Math.round(vol / dates.length).toLocaleString(), 'kg']]
+      : [['총 세트', sets.toLocaleString(), ''],
+        ['총 횟수', reps.toLocaleString(), '회'],
+        ['한 번 평균', Math.round(reps / dates.length).toLocaleString(), '회']];
+
+  const chartHead = mode === 'cardio' ? (cardioKm ? '거리 그래프' : '시간 그래프')
+    : mode === 'lift' ? '1RM 그래프' : '최고 횟수 그래프';
+  const chart = series.length >= 2
+    ? lineChart(series, { unit, cls: 'l', fmt: mode === 'cardio' && cardioKm ? (v) => v.toFixed(1) : undefined })
+    : `<p class="muted">${series.length ? '기록이 하나뿐이라 아직 선이 안 그려져요.'
+      : mode === 'cardio' ? '시간·거리를 적으면 그려져요.' : '무게도 횟수도 안 적혀 있어요.'}</p>`;
+
+  // 예전 기록을 넘긴 날만 PR (처음 해 본 날은 비교할 게 없다 — 달력·정리 글과 같은 규칙)
+  const prDates = new Set();
+  let run = 0;
+  for (const p of series) {
+    if (p.value > run) { if (run > 0) prDates.add(p.date); run = p.value; }
   }
 
-  const rows = log.slice(0, SHEET_ROWS).map(({ date, w }) => `
-    <div class="log-row">
-      <button class="link-btn" data-goto="${date}">${fmtDate(date)}</button>
-      <span>${esc(setsText(w))}</span>
-      <span class="muted">${volumeOf(w) ? volumeOf(w).toLocaleString() + ' kg' : cardioMode(w) && paceText(cardioSum(w).min, cardioSum(w).km) ? paceText(cardioSum(w).min, cardioSum(w).km) : `${countedSets(w).length}세트`}</span>
-    </div>`).join('');
+  // ── 기록 표: 날짜 · 그 날 가장 센 세트 · 세트 수 · 볼륨(막대) ──
+  const rowAmt = (w) => (mode === 'cardio' ? nonNeg(cardioSum(w)[cardioKm ? 'km' : 'min'])
+    : mode === 'lift' ? volumeOf(w)
+      : countedSets(w).reduce((n, s) => n + setReps(s), 0));
+  const shown = log.slice(0, SHEET_ROWS);
+  const amtMax = Math.max(1, ...shown.map((x) => rowAmt(x.w)));
+  const head = mode === 'cardio'
+    ? ['날짜', cardioKm ? '시간' : '거리', '페이스', cardioKm ? '거리' : '시간']
+    : ['날짜', '최고 세트', '세트', mode === 'lift' ? '볼륨' : '횟수'];
+
+  const rows = shown.map(({ date, w }) => {
+    const counted = countedSets(w);
+    const chips = setChipList(w);
+    const amt = rowAmt(w);
+    let mid;
+    if (mode === 'cardio') {
+      const c = cardioSum(w);
+      const left = cardioKm ? (c.min ? `${Math.round(c.min)}<i>분</i>` : '<i>-</i>')
+        : (c.km ? `${c.km}<i>km</i>` : '<i>-</i>');
+      mid = `<span class="ex-top">${left}</span><span class="ex-pace">${paceText(c.min, c.km) || '-'}</span>`;
+    } else {
+      // 그 날 가장 센 세트 (1RM 기준, 맨몸은 횟수)
+      const top = counted.slice().sort((a, b) =>
+        (oneRM(Number(b.weight) || 0, Number(b.reps) || 0) - oneRM(Number(a.weight) || 0, Number(a.reps) || 0))
+        || ((Number(b.reps) || 0) - (Number(a.reps) || 0)))[0];
+      const topText = !top ? '<i>-</i>'
+        : Number(top.weight) ? `${Number(top.weight)}<i>kg×${Number(top.reps) || 0}</i>`
+          : `${Number(top.reps) || 0}<i>회</i>`;
+      mid = `<span class="ex-top">${topText}</span><span class="ex-n">${counted.length}</span>`;
+    }
+    const amtText = amt
+      ? `${unit === 'km' ? Math.round(amt * 10) / 10 : Math.round(amt).toLocaleString()}<i>${unit}</i>`
+        + `<span class="bar"><span style="width:${Math.max(3, Math.round((amt / amtMax) * 100))}%"></span></span>`
+      : '<i>-</i>';
+    const prBadge = prDates.has(date) ? '<span class="cal-pr" title="예전 기록을 넘긴 날">PR</span>' : '';
+    return `<div class="ex-rec">
+      <div class="ex-tr">
+        <span class="ex-when"><button type="button" class="ex-date" data-goto="${date}">${fmtDate(date)}</button>${prBadge}</span>
+        ${mid}
+        <span class="ex-amt">${amtText}</span>
+      </div>
+      ${chips.length > 1 ? `<div class="cal-sets">${chips.join('')}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  const notes = log.filter((x) => x.w.note);
 
   $('#exSheetBody').innerHTML = `
-    <p class="muted">${partOf(name)} · MET ${metOf(name)} · ${dates.length}번 함
-      · 처음 ${fmtDate(first)} · 마지막 ${restText(dates[0])}</p>
-    ${cardio ? cardioHtml : `<div class="tiles">
-      <div class="tile"><span class="muted">총 세트</span><strong>${sets}</strong></div>
-      ${vol ? `<div class="tile"><span class="muted">총 볼륨</span><strong>${Math.round(vol).toLocaleString()}<small> kg</small></strong></div>
-      <div class="tile"><span class="muted">최고 1RM</span><strong>${pr?.rm || '-'}<small>${pr?.rm ? ' kg' : ''}</small></strong></div>`
-      : `<div class="tile"><span class="muted">총 횟수</span><strong>${reps.toLocaleString()}<small> 회</small></strong></div>
-      <div class="tile"><span class="muted">최고</span><strong>${pr?.reps || '-'}<small>${pr?.reps ? ' 회' : ''}</small></strong></div>`}
+    ${hero}
+    <div class="ex-tags">
+      <span class="ex-tag on">${partLabel(partOf(name))}</span>
+      <span class="ex-tag">MET ${metOf(name)}</span>
+      <span class="ex-tag">${dates.length}번 함</span>
+      <span class="ex-tag">마지막 ${restText(dates[0])}</span>
+      <span class="ex-tag">처음 ${fmtDate(dates[dates.length - 1])}</span>
     </div>
-    ${prText ? `<p class="pr-line">${prText} <span class="muted">${fmtDate(pr.date)}</span></p>` : ''}
-    <h4>1RM 그래프 <span class="muted">(전체 기간)</span></h4>
-    ${points.length >= 2
-      ? lineChart(points, { unit: 'kg', cls: 'l' })
-      : `<p class="muted">${points.length ? '기록이 하나뿐이라 아직 선이 안 그려져요.' : '중량 기록이 없어요. (맨몸 운동은 그려지지 않아요)'}</p>`}`}
-    ${notes.length ? `<h4>메모</h4>${notes.slice(0, SHEET_ROWS).map(({ date, w }) => `
-      <div class="log-row"><button class="link-btn" data-goto="${date}">${fmtDate(date)}</button>
-        <span>${esc(w.note)}</span></div>`).join('')}` : ''}
+    <div class="tiles">${tiles.map(([k, v, u]) =>
+    `<div class="tile"><span class="muted">${k}</span><strong>${v}${u ? `<small> ${u}</small>` : ''}</strong></div>`).join('')}</div>
+    <h4>${chartHead} <span class="muted">(전체 기간)</span></h4>
+    ${chart}
+    ${dates.length >= 2 ? `<h4>최근 ${EX_WEEKS}주 <span class="muted">(주마다 몇 번)</span></h4>${exWeekBars(dates)}` : ''}
+    ${notes.length ? `<h4>메모</h4><div class="ex-memos">${notes.slice(0, SHEET_ROWS).map(({ date, w }) =>
+    `<div class="ex-memo"><button type="button" class="ex-date" data-goto="${date}">${fmtDate(date)}</button>
+        <span>${esc(w.note)}</span></div>`).join('')}</div>` : ''}
     <h4>기록 ${log.length > SHEET_ROWS ? `<span class="muted">(최근 ${SHEET_ROWS}개)</span>` : ''}</h4>
-    ${rows}`;
+    <div class="ex-table${mode === 'cardio' ? ' cardio' : ''}">
+      <div class="ex-tr ex-th">${head.map((h) => `<span>${h}</span>`).join('')}</div>
+      ${rows}
+    </div>`;
 }
 
 function renderBalance() {
@@ -3399,7 +3512,9 @@ function calDetailHtml(date) {
       <button type="button" data-goto="${date}">이 날 열기</button>
     </div>`;
 }
-function calExHtml(w, date) {
+// 한 세트씩 칩으로 ("60kg×10", "W 40×10", "80×5 ↘ 60×8").
+// 달력의 그 날 보기와 운동 상세의 기록 표가 같이 쓴다 — 칩이 몇 개인지 세는 쪽이 있어 목록을 돌린다.
+function setChipList(w) {
   const counted = new Set(countedSets(w));
   const anyDone = w.sets.some((s) => s.done);
   const one = (s, kg) => {
@@ -3409,13 +3524,18 @@ function calExHtml(w, date) {
   };
   let first = true;
   const cardio = cardioMode(w);
-  const chips = w.sets.filter((s) => (cardio ? nonNeg(s.min) || nonNeg(s.km) : Number(s.weight) || Number(s.reps))).map((s) => {
+  return w.sets.filter((s) => (cardio ? nonNeg(s.min) || nonNeg(s.km) : Number(s.weight) || Number(s.reps))).map((s) => {
     const text = cardio ? cardioText(s) : [one(s, first), ...dropsOf(s).map((x) => one(x, false))].join(' ↘ ');
     first = false;
     // 완료 체크를 쓰는 날, 체크 안 한 세트는 안 한 세트라 흐리게
     const skip = !s.warmup && anyDone && !counted.has(s);
     return `<span class="cal-set${s.warmup ? ' wu' : ''}${skip ? ' skip' : ''}">${s.warmup ? '<em>W</em>' : ''}${text}</span>`;
-  }).join('');
+  });
+}
+
+function calExHtml(w, date) {
+  const cardio = cardioMode(w);
+  const chips = setChipList(w).join('');
   const pb = personalBest(w.name);
   const pr = pb?.date === date && lastRecord(w.name, date) ? '<span class="cal-pr" title="신기록">PR</span>' : '';
   const vol = volumeOf(w);

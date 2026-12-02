@@ -121,6 +121,20 @@ export default async function (t) {
   t.ok((await text(page, '#exSheetBody')).includes('1RM 그래프') && !(await text(page, '#exSheetBody')).includes('추이'), '제목도 "추이" 대신 "그래프"');
   t.ok(await page.evaluate(() => document.body.classList.contains('sheet-open')), '뒤 화면 스크롤 잠금');
 
+  // ── 기록 화면의 생김새: 머리 숫자 하나 · 태그 · 최근 12주 띠 · 표 ──
+  t.ok((await text(page, '#exSheetBody .ex-hero')).includes('최고 1RM'), '머리에 최고 1RM 하나');
+  t.ok(/^\+\d/.test(await text(page, '.ex-delta')), `처음보다 얼마나 늘었는지 (${await text(page, '.ex-delta')})`);
+  t.eq(await page.locator('#exSheetBody .ex-tag').count(), 5, '부위 · MET · 몇 번 · 마지막 · 처음 태그');
+  t.eq(await page.locator('#exSheetBody .freq-col').count(), 12, '최근 12주 띠는 12칸');
+  t.ok(await page.locator('#exSheetBody .freq-col > i').count() > 0, '운동한 주는 막대가 찬다');
+  t.eq(await page.locator('#exSheetBody .ex-th > span').allTextContents(), ['날짜', '최고 세트', '세트', '볼륨'], '표 머리 네 칸');
+  t.eq(await page.locator('#exSheetBody .ex-rec').nth(1).locator('.cal-set').count(), 3, '세트가 여러 개인 줄은 세트 칩까지');
+  t.ok(await page.locator('#exSheetBody .ex-rec .ex-amt .bar > span').count() > 0, '줄마다 볼륨 막대');
+  // PR 사다리: 예전 기록을 넘긴 날만 (처음 해 본 날은 비교할 게 없다)
+  const prRows = await page.locator('#exSheetBody .ex-rec .cal-pr').count();
+  t.ok(prRows >= 3, `올라간 날마다 PR 배지 (${prRows}줄)`);
+  t.eq(await page.locator('#exSheetBody .ex-rec').last().locator('.cal-pr').count(), 0, '처음 한 날엔 PR이 안 붙는다');
+
   // ── 닫기: ESC / ✕ / 뒤로가기, history가 쌓이지 않음 ──
   await page.keyboard.press('Escape');
   t.ok(await page.locator('#exSheet').isHidden(), 'ESC로 닫힘');
@@ -140,9 +154,9 @@ export default async function (t) {
 
   // ── 열어 둔 채 기록이 바뀌면 갱신 ──
   await page.click('[data-ex-detail]');
-  const rows0 = await page.locator('#exSheetBody .log-row').count();
+  const rows0 = await page.locator('#exSheetBody .ex-rec').count();
   await page.evaluate(() => { day().workouts.push({ id: 'x', name: '벤치프레스', sets: [{ weight: 100, reps: 5, done: true }] }); save(); render(); });
-  t.eq(await page.locator('#exSheetBody .log-row').count(), rows0 + 1, '열어 둔 상세가 같이 갱신됨');
+  t.eq(await page.locator('#exSheetBody .ex-rec').count(), rows0 + 1, '열어 둔 상세가 같이 갱신됨');
 
   // ── 시트 안에서 좌우로 쓸어도 날짜가 안 넘어감 ──
   const d0 = await page.evaluate(() => currentDate);
@@ -152,15 +166,17 @@ export default async function (t) {
   t.eq(await page.evaluate(() => currentDate), d0, '시트 안 스와이프는 날짜를 안 바꿈');
 
   // ── 날짜를 누르면 그 날로 ──
-  const target = await page.locator('#exSheetBody .log-row .link-btn').nth(2).getAttribute('data-goto');
-  await page.locator('#exSheetBody .log-row .link-btn').nth(2).click();
+  const target = await page.locator('#exSheetBody .ex-rec .ex-date').nth(2).getAttribute('data-goto');
+  await page.locator('#exSheetBody .ex-rec .ex-date').nth(2).click();
   await wait(page, 200);
   t.eq(await page.evaluate(() => [currentDate, $('#exSheet').hidden]), [target, true], '기록 날짜를 누르면 그 날로 가고 상세는 닫힘');
 
   // ── 맨몸 운동 ──
   await page.evaluate(() => openExSheet('턱걸이'));
   t.ok((await text(page, '.sheet-body .tiles')).includes('총 횟수'), '맨몸 운동은 볼륨 대신 총 횟수');
-  t.ok((await text(page, '#exSheetBody')).includes('중량 기록이 없어요'), '1RM 그래프 대신 안내');
+  t.ok((await text(page, '#exSheetBody')).includes('최고 횟수 그래프'), '1RM 대신 최고 횟수 그래프 (맨몸은 1RM이 없다)');
+  t.eq(await page.locator('#exSheetBody .ex-th > span').allTextContents(), ['날짜', '최고 세트', '세트', '횟수'], '맨몸 표 머리는 볼륨 대신 횟수');
+  t.ok((await text(page, '#exSheetBody .ex-hero')).includes('최고 횟수'), '머리도 최고 횟수');
   await page.keyboard.press('Escape');
 
   // ── 三 메뉴 → 1RM 추이의 "자세히" ──

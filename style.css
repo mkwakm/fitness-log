@@ -580,12 +580,70 @@ body.sheet-open { overflow: hidden; }
   font-size: 1rem; font-weight: 700; text-align: left;
 }
 .ex-title span { margin-left: 5px; color: var(--muted); font-weight: 400; }
-.log-row {
-  display: flex; align-items: center; gap: 10px; padding: 9px 0;
-  border-bottom: 1px solid var(--line); font-size: 0.88rem;
+/* 운동 상세 "기록" 화면 — 머리 숫자 하나 → 태그 → 타일 → 그래프 → 최근 12주 → 기록 표 */
+.ex-hero {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+  padding: 13px 14px; margin-bottom: 10px;
+  background: var(--card-2); border-radius: var(--r-lg);
 }
-.log-row > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.log-row .link-btn { flex: 0 0 auto; min-height: 40px; padding: 0; }
+.ex-hero-main { min-width: 0; }
+.ex-hero-label { display: block; font-size: 0.75rem; color: var(--muted); }
+.ex-hero-value { display: block; font-size: 2rem; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; }
+.ex-hero-value small { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.ex-hero-sub { display: block; margin-top: 2px; font-size: 0.78rem; color: var(--muted); }
+.ex-hero-side { flex: 0 0 auto; text-align: right; }
+.ex-delta {
+  display: inline-block; padding: 2px 7px; border-radius: var(--r-sm);
+  background: var(--accent-soft); color: var(--accent); font-size: 0.82rem; font-weight: 800;
+}
+.ex-delta.flat { background: var(--card); color: var(--muted); }
+.ex-hero-side .muted { display: block; margin-top: 3px; font-size: 0.72rem; }
+
+.ex-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
+.ex-tag {
+  padding: 2px 7px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  font-size: 0.74rem; color: var(--muted);
+}
+.ex-tag.on { border-color: var(--accent); color: var(--accent); }
+
+/* 주마다 몇 번 했는지 띠 — 선 그래프엔 "꾸준함"이 안 보인다 */
+.freq { display: flex; align-items: flex-end; gap: 3px; height: 38px; margin-top: 4px; }
+.freq-col {
+  flex: 1; display: flex; align-items: flex-end; height: 100%;
+  background: var(--card-2); border-radius: var(--r-bar); overflow: hidden;
+}
+.freq-col > i { display: block; width: 100%; background: var(--chart-4); border-radius: var(--r-bar); }
+.freq-foot { display: flex; justify-content: space-between; margin-top: 3px; font-size: 0.7rem; color: var(--muted); }
+
+/* 기록 표 */
+.ex-table { margin-top: 2px; }
+.ex-tr { display: grid; grid-template-columns: 50px 1fr 34px 82px; align-items: center; gap: 6px; }
+.ex-table.cardio .ex-tr { grid-template-columns: 50px 1fr 62px 72px; }
+.ex-th { padding-bottom: 5px; border-bottom: 1px solid var(--line); font-size: 0.7rem; color: var(--muted); }
+.ex-th > span:nth-child(n+3) { text-align: right; }
+.ex-rec { padding: 4px 0 7px; border-bottom: 1px solid var(--line); }
+.ex-when { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; }
+.ex-date {
+  display: flex; align-items: center; min-height: 40px; padding: 0;
+  border: 0; background: none; color: var(--accent); font: inherit; font-size: 0.85rem; font-weight: 700;
+}
+.ex-when .cal-pr { margin-top: -6px; }
+.ex-top, .ex-pace, .ex-n, .ex-amt { font-size: 0.86rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-top { font-weight: 700; }
+.ex-pace, .ex-n { color: var(--muted); }
+.ex-pace, .ex-n, .ex-amt { text-align: right; }
+.ex-top i, .ex-amt i { font-style: normal; font-weight: 400; font-size: 0.74rem; color: var(--muted); }
+.ex-amt .bar { display: block; height: 3px; margin-top: 3px; }
+.ex-rec .cal-sets { margin-top: 2px; }
+.ex-rec .cal-set { font-size: 0.72rem; }
+
+.ex-memos { margin-top: 2px; }
+.ex-memo {
+  display: flex; align-items: center; gap: 10px; padding: 2px 0;
+  border-bottom: 1px solid var(--line); font-size: 0.86rem;
+}
+.ex-memo > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ex-memo .ex-date { flex: 0 0 auto; }
 #liftDetail { display: inline-flex; align-items: center; min-height: 40px; margin-top: 2px; }
 
 /* 오늘의 계획 */
