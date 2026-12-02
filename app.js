@@ -1132,6 +1132,17 @@ function toggleSession() {
   renderSession();
   renderWorkouts();
 }
+// "지금" 탭은 폼만 있어서 넣은 게 어디로 갔는지 안 보인다. 한 줄로 알려 주고 누르면 운동 탭으로.
+function renderNowAdded() {
+  const el = $('#nowAdded');
+  if (!el) return;
+  const ws = day().workouts;
+  el.hidden = !ws.length;
+  if (!ws.length) return;
+  const names = ws.map((w) => w.name).join(' · ');
+  el.innerHTML = `<b>오늘 ${ws.length}종</b><span>${esc(names)}</span>`;
+}
+
 // 운동 시간은 三 메뉴의 "운동 시간" 창에서 잰다(운동 탭에 카드로 두니 자리만 먹었다 — 사용자 요구).
 // 창을 닫아도 계속 재고, 도는 동안은 三 버튼에 점을 찍는다(10/12처럼 끄는 걸 잊지 않게).
 function sessionSeconds(d = state.days[currentDate]) {
@@ -1419,6 +1430,7 @@ function render() {
   renderRestFab();
   const note = $('#dayNote');
   if (document.activeElement !== note) note.value = day().note ?? '';
+  renderNowAdded();
   renderSafety();
   if (scan) renderScan();             // 열어 둔 검토 화면도 같이 갱신 (되돌리기·날짜가 바뀌어도 맞게)
   if (exSheetName) renderExSheet();   // 열어 둔 상세도 같이 갱신 (안 하면 방금 적은 세트가 안 보인다)
@@ -4747,6 +4759,7 @@ $('#mealForm').addEventListener('submit', (e) => {
   render();
 });
 
+$('#nowAdded').addEventListener('click', () => showTab('workouts'));
 $('#workoutForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const n = Math.max(1, Number($('#exSets').value) || 1);
@@ -4791,6 +4804,8 @@ $('#workoutForm').addEventListener('submit', (e) => {
   perSet = defaultPerSet();
   $('#exSets').value = 3;
   render();
+  // 탭을 안 옮긴다 — 처음에 여러 종목을 연달아 넣을 때 매번 "지금"을 다시 눌러야 해서 더 불편하다.
+  // 넣은 것은 폼 아래 한 줄(#nowAdded)로 보여 주고, 누르면 운동 탭으로 간다.
 });
 
 // 사진을 누르면 크게 본다
@@ -5144,6 +5159,7 @@ document.addEventListener('click', (e) => {
     day().split = ds.splitOwn;
     save();
     render();
+    showTab('now');              // 운동 이름 칸은 "지금" 탭에 있다
     $('#exName').focus();
     return;
   } else if ('restAnyway' in ds) {

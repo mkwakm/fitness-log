@@ -20,13 +20,19 @@ export default async function (t) {
 
   // ── 폼 · 카드 · 집중 모드 ──
   await tab(page, 'workouts');
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', '벤치프레스');
+  await tab(page, 'now');
   await page.dispatchEvent('#exName', 'input');
   t.ok((await text(page, '#exHint')).includes('3번 연속 1RM이 제자리'), '운동 폼 안내에');
   t.ok((await text(page, '#exHint')).includes('무게 −10%'), '디로드·종목 변경을 권함');
+  await tab(page, 'now');
   await page.fill('#exName', '');
   await page.evaluate(() => { day().workouts.push({ id: 'today', name: '벤치프레스', sets: [{ weight: 100, reps: 5, done: false }, { weight: 100, reps: 5, done: false }] }); save(); render(); });
+  await tab(page, 'workouts');
   await openEx(page, 0);
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList .stall').count(), 1, '운동 카드에');
   t.ok((await page.evaluate(() => recordText())).includes('정체 (1RM 3번 연속 제자리): 벤치프레스 (최고 117kg'), '정리 글 요약에 (Claude가 읽게)');
 

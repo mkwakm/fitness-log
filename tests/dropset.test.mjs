@@ -8,15 +8,19 @@ export default async function (t) {
   const sets = () => page.evaluate(() => day().workouts.at(-1).sets.map((s) => ({ w: s.weight, r: s.reps, drops: s.drops ?? null })));
 
   await addWorkout(page, '덤벨컬', { sets: 3, weight: 15, reps: 10 });
+  await tab(page, 'workouts');
   t.ok(await page.locator('[data-drop-add]').first().isVisible(), '운동 카드에 "↘ 드롭" 버튼');
 
   // ── 방금 완료한 세트에 붙는다 ──
+  await tab(page, 'workouts');
   await page.click('[data-toggle$=":1"]');               // 2세트 완료
+  await tab(page, 'workouts');
   await page.click('[data-drop-add]');
   let s = await sets();
   t.eq(s[1].drops, [{ weight: 12.5, reps: 10 }], '방금 완료한 2세트에 붙음 (무게 80% → 2.5kg 단위, 횟수 그대로)');
   t.eq([s[0].drops, s[2].drops], [null, null], '다른 세트는 그대로');
   t.eq(await page.locator('.set-row.drop').count(), 1, '2세트 아래에 드롭 줄이 생김');
+  await tab(page, 'workouts');
   await page.click('[data-drop-add]');
   s = await sets();
   t.eq(s[1].drops[1], { weight: 10, reps: 10 }, '한 번 더 누르면 직전 드롭에서 또 내림');
@@ -55,6 +59,7 @@ export default async function (t) {
 
   // ── 아무 세트도 완료 안 했으면 마지막 세트에 ──
   await addWorkout(page, '레그익스텐션', { sets: 2, weight: 50, reps: 12 });
+  await tab(page, 'workouts');
   await page.locator('[data-drop-add]').last().click();
   s = await sets();
   t.eq([s[0].drops, s[1].drops], [null, [{ weight: 40, reps: 12 }]], '완료한 세트가 없으면 마지막 세트에');
@@ -68,44 +73,66 @@ export default async function (t) {
       sets: [{ weight: 50, reps: 10, done: true }, { weight: 50, reps: 10, done: true, drops: [{ weight: 40, reps: 8 }, { weight: 30, reps: 6 }] }] }] };
     save(); render();
   });
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', '랫풀다운');
   await wait(page, 80);
   t.eq(await page.evaluate(() => [...document.querySelectorAll('#perSetBox .perset-row.drop input')].map((x) => x.value)), ['40', '8', '30', '6'], '운동 폼에 지난번 드롭이 고칠 수 있는 줄로 보임');
   t.ok((await text(page, '#exHint')).includes('50×10↘40×8↘30×6'), '지난번 줄에도 드롭');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   s = await sets();
   t.eq(s[1].drops, [{ weight: 40, reps: 8 }, { weight: 30, reps: 6 }], '추가하면 지난번 드롭 모양 그대로 (무게를 멋대로 안 올림)');
   t.eq(s[0].drops, null, '드롭 없던 세트는 그대로');
+  await tab(page, 'workouts');
+  await tab(page, 'workouts');
   t.ok((await page.locator('#workoutList .card').last().textContent()).includes('↘'), '카드의 "지난번" 줄에도 ↘');
 
   // ── 운동 폼 표에서 바로: 세트 줄마다 ↘ 버튼 (드롭세트 = 한 세트에 무게·횟수 여러 개) ──
   await page.evaluate(() => { day().workouts = []; save(); render(); });
+  await tab(page, 'now');
   await page.fill('#exName', '');
+  await tab(page, 'now');
   await page.fill('#exName', '케이블크런치');
   await wait(page, 50);
+  await tab(page, 'now');
   t.eq(await page.locator('#perSetBox [data-psd]').count(), 3, '폼 표의 세트 줄마다 ↘ 드롭 버튼');
+  await tab(page, 'now');
   await page.fill('[data-ps="2:weight"]', '50');
+  await tab(page, 'now');
   await page.fill('[data-ps="2:reps"]', '12');
+  await tab(page, 'now');
   await page.click('[data-psd="2"]');
   t.eq(await page.evaluate(() => perSet[2].drops), [{ weight: 40, reps: 12 }], '누르면 그 세트 아래에 드롭 줄 (80%, 횟수 그대로)');
+  await tab(page, 'now');
   await page.click('[data-psd="2"]');
+  await tab(page, 'now');
   await page.fill('[data-psdv="2:1:weight"]', '30');
+  await tab(page, 'now');
   await page.fill('[data-psdv="2:1:reps"]', '8');
   t.eq(await page.evaluate(() => perSet[2].drops), [{ weight: 40, reps: 12 }, { weight: 30, reps: 8 }], '한 번 더 → 또 한 줄, 칸에서 바로 고침');
+  await tab(page, 'now');
   await page.click('[data-psd="0"]');
+  await tab(page, 'now');
   await page.click('[data-psdx="0:0"]');
   t.eq(await page.evaluate(() => perSet[0].drops ?? null), null, '✕로 그 드롭만 뺌');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   s = await sets();
   t.eq([s[0].drops, s[2].drops], [null, [{ weight: 40, reps: 12 }, { weight: 30, reps: 8 }]], '"운동 추가"하면 드롭세트로 저장');
   // 슈퍼세트 칸에도
+  await tab(page, 'now');
   await page.fill('#exName', '레그익스텐션');
+  await tab(page, 'now');
   await page.click('#ssAdd');
   await page.fill('[data-pn="0"]', '레그컬');
   await page.fill('[data-pps="0:0:weight"]', '40');
+  await tab(page, 'now');
   await page.click('[data-ppd="0:0"]');
+  await tab(page, 'now');
   await page.fill('[data-ppdv="0:0:0:reps"]', '6');
   t.eq(await page.evaluate(() => partners[0].sets[0].drops), [{ weight: 32.5, reps: 6 }], '슈퍼세트 칸 표에도 ↘');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   t.eq(await page.evaluate(() => day().workouts.at(-1).sets[0].drops), [{ weight: 32.5, reps: 6 }], '슈퍼세트로 넣어도 드롭이 따라감');
 
@@ -126,6 +153,7 @@ export default async function (t) {
   });
   t.eq(await page.evaluate(() => volumeOf(day().workouts[0])), 200, '드롭이 망가져 있어도 볼륨은 멀쩡 (음수 무게는 0)');
   await openEx(page);
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList .set-row.drop').count(), 1, '이상한 값은 빼고 그림');
 
   // ── 동기화: 드롭이 다른 기기로 넘어감 ──
@@ -148,7 +176,7 @@ export default async function (t) {
     await page.setViewportSize({ width: w, height: 800 });
     const r = await page.evaluate(() => ({
       over: document.documentElement.scrollWidth - innerWidth,
-      small: [...document.querySelectorAll('#workoutList .set-row.drop input, #workoutList .set-row.drop button, #workoutList [data-drop-add]')].filter((x) => x.getBoundingClientRect().height < 40).length,
+      small: [...document.querySelectorAll('#workoutList .set-row.drop input, #workoutList .set-row.drop button, #workoutList [data-drop-add]')].filter((x) => x.getClientRects().length && x.getBoundingClientRect().height < 40).length,
       font: Math.min(...[...document.querySelectorAll('#workoutList .set-row.drop input')].map((x) => parseFloat(getComputedStyle(x).fontSize))),
     }));
     t.ok(r.over <= 0, `${w}px 가로 스크롤 없음`);

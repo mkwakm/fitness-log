@@ -28,6 +28,7 @@ export default async function (t) {
   await page.locator('[data-body-key="weight"]').blur();
   await wait(page, 100);
   t.eq(await page.evaluate(() => [day().weight, day().fat, day().muscle, day().waist, state.profile.weight]), [78.4, 18.5, 35.2, 82, 78.4], '그 날 기록으로 저장 (체중은 기본값 캐시도)');
+  await tab(page, 'workouts');
   t.eq(await page.inputValue('#bodyWeight'), '78.4', '운동 탭 체중 칸에도 같은 값');
   t.ok(await page.locator('[data-body-metric="weight"]').evaluate((b) => b.classList.contains('on')), '고친 지표의 그래프로 바뀜');
 

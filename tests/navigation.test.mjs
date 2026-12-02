@@ -78,13 +78,17 @@ export default async function (t) {
   });
   const head = page.locator('#workoutList .ex-head');
   t.eq((await head.textContent()).replace(/\s+/g, ' ').trim(), '스쿼트 3세트 ›', '접힌 카드엔 종목과 세트 수만');
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList .set-row').count(), 0, '접혀 있으면 세트 표를 아예 안 그림');
   await head.click();
   await wait(page, 100);
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList .set-row:not(.head)').count(), 3, '카드를 누르면 세트 표가 열림');
+  await tab(page, 'workouts');
   t.ok(await page.locator('#workoutList [data-del-workout]').isVisible(), '삭제·순서 버튼도 열었을 때만');
   await head.click();
   await wait(page, 100);
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList .set-row').count(), 0, '다시 누르면 접힘');
 
   // ── 도움말 ──

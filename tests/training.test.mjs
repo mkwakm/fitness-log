@@ -43,24 +43,36 @@ export default async function (t) {
   t.eq(await tip([[60, 10], [60, 10, false], [60, 10, false]]), null, '완료 세트가 하나뿐이면 보류');
   t.eq((await tip([[null, 12], [null, 12], [null, 13]]))?.kind, 'reps', '맨몸이면 횟수를 올리자고 함');
   t.eq((await tip([[null, 12], [null, 12], [null, 13]]))?.to, 14, '맨몸은 +2회');
+  await tab(page, 'workouts');
   await page.fill('#weightStep', '5');
+  await tab(page, 'workouts');
   await page.dispatchEvent('#weightStep', 'input');
   t.eq((await tip([[60, 10], [60, 10], [60, 11]]))?.to, 65, '± 단위를 5로 바꾸면 제안도 +5kg');
+  await tab(page, 'workouts');
   await page.fill('#weightStep', '2.5');
+  await tab(page, 'workouts');
   await page.dispatchEvent('#weightStep', 'input');
   await tip([[60, 10], [60, 10], [60, 10]]);
   const rowW = () => page.locator('[data-ps$=":weight"]').evaluateAll((els) => els.map((e) => e.value));
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', '벤치프레스');
   await wait(page, 80);
   t.eq(await rowW(), ['62.5', '62.5', '62.5'], '다 채웠으면 폼의 세트별 표에 +2.5kg을 미리 채움');
   t.ok((await text(page, '#exHint')).includes('지난번'), '폼에 지난 기록이 뜸');
+  await tab(page, 'now');
   await page.fill('[data-ps="0:weight"]', '50');
+  await tab(page, 'now');
   await page.fill('#exName', '벤치프레스 ');
   await wait(page, 80);
   t.eq((await rowW())[0], '50', '직접 적은 중량은 안 건드림');
+  await tab(page, 'now');
   await page.click('#perSetToggle');
+  await tab(page, 'now');
   t.eq(await page.inputValue('#exWeight'), '50', '"모든 세트 같게"로 바꾸면 표의 1세트 값이 한 칸으로');
+  await tab(page, 'now');
   await page.click('#perSetToggle');
+  await tab(page, 'now');
   await page.fill('#exName', '');
 
   // ── 세트 사이 휴식 ──
@@ -74,6 +86,7 @@ export default async function (t) {
 
   // ── 자동완성 ──
   await seed(page, [[0, [['나만의운동', [[20, 10]]], ['  벤치프레스  ', [[60, 10]]]]]]);
+  await tab(page, 'now');
   const opts = await page.locator('#exSuggestions option').evaluateAll((o) => o.map((x) => x.value));
   t.ok(opts.indexOf('나만의운동') < opts.indexOf('스쿼트'), '내가 쓴 이름이 흔한 운동보다 앞');
   t.eq(opts.filter((o) => o.trim() === '벤치프레스').length, 1, '공백만 다른 이름은 한 번만');
@@ -83,6 +96,7 @@ export default async function (t) {
   await seed(page, [[-1, [['벤치프레스', [[60, 10], [60, 10], [60, 10], [60, 10]]], ['인클라인덤벨프레스', [[22.5, 12], [22.5, 12], [22.5, 12]]]]]]);
   await page.evaluate(() => { currentDate = shiftDate(todayStr(), -1); render(); });
   answer = undefined;
+  await tab(page, 'workouts');
   await page.click('#saveRoutineBtn');
   t.eq(await page.evaluate(() => Object.keys(state.profile.routines)), ['가슴 날'], '많이 한 부위로 이름 제안 (가슴 날)');
   const saved = await page.evaluate(() => state.profile.routines['가슴 날']);
@@ -91,6 +105,7 @@ export default async function (t) {
 
   await page.evaluate(() => { state.days[currentDate].workouts[0].sets.forEach((s) => { s.weight = 65; }); save(); });
   await page.evaluate(() => { currentDate = todayStr(); render(); });
+  await tab(page, 'workouts');
   await page.click('[data-load-routine]');
   const loaded = await page.evaluate(() => day().workouts.map((w) => [w.name, w.sets.length, w.sets[0].weight, w.sets[0].done]));
   t.eq(loaded, [['벤치프레스', 4, 65, false], ['인클라인덤벨프레스', 3, 22.5, false]], '불러오면 중량은 최근 기록(65)에서, 완료 체크는 풀림');
@@ -99,6 +114,7 @@ export default async function (t) {
   // ── 오늘의 계획 진행 ──
   let items = await page.evaluate(() => planItems().map((i) => [i.name, i.done, i.target, i.hit]));
   t.eq(items, [['벤치프레스', 0, 4, false], ['인클라인덤벨프레스', 0, 3, false]], '계획: 처음엔 0/4, 0/3');
+  await tab(page, 'workouts');
   await openAllEx(page);          // 루틴으로 불러온 운동도 접혀서 들어온다
   for (let i = 0; i < 4; i++) await page.locator('.set-no').nth(i).click();
   await page.evaluate(() => stopRest());
@@ -110,8 +126,10 @@ export default async function (t) {
   t.eq(await page.evaluate(() => state.days[shiftDate(todayStr(), 1)]?.plan ?? null), null, '계획은 그 날짜에만 걸림');
 
   answer = '등 날';
+  await tab(page, 'workouts');
   await page.click('#saveRoutineBtn');
   t.eq((await page.evaluate(() => Object.keys(state.profile.routines))).sort(), ['가슴 날', '등 날'], '새 이름으로 하나 더 저장');
+  await tab(page, 'workouts');
   await page.locator('[data-del-routine]').first().click();
   t.eq(await page.evaluate(() => Object.keys(state.profile.routines).length), 1, '루틴 삭제');
   await page.click('#undoBtn');

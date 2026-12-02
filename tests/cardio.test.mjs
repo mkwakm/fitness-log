@@ -7,15 +7,25 @@ export default async function (t) {
   await tab(page, 'workouts');
 
   // ── 폼: 유산소 이름이면 표가 시간·거리 ──
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', '러닝머신');
+  await tab(page, 'now');
   await page.dispatchEvent('#exName', 'input');
   await wait(page, 80);
+  await tab(page, 'now');
   t.eq(await page.locator('#perSetBox .perset-row').count(), 1, '처음 하는 유산소는 한 줄');
+  await tab(page, 'now');
   t.eq(await page.$$eval('#perSetBox input', (els) => els.map((e) => e.dataset.ps)), ['0:min', '0:km'], '칸은 시간·거리');
+  await tab(page, 'now');
   t.ok(await page.locator('#perSetToggle').isHidden() && await page.locator('#warmupAuto').isHidden(), '"모든 세트 같게"·워밍업 자동은 숨김');
+  await tab(page, 'now');
   t.eq(await page.locator('#perSetBox .perset-drop').count(), 0, '드롭 버튼 없음');
+  await tab(page, 'now');
   await page.fill('[data-ps="0:min"]', '30');
+  await tab(page, 'now');
   await page.fill('[data-ps="0:km"]', '5');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   await wait(page, 100);
   const w = await page.evaluate(() => day().workouts[0]);
@@ -23,8 +33,12 @@ export default async function (t) {
 
   // ── 카드 ──
   t.ok(await page.evaluate(() => cardioMode(day().workouts[0])), '유산소 모드');
+  await tab(page, 'workouts');
+  await tab(page, 'workouts');
   t.eq(await page.$$eval('#workoutList .set-table.cardio .set-row:not(.head) input', (els) => els.map((e) => e.dataset.edit.split(':')[2])), ['min', 'km'], '카드 세트 칸도 시간·거리');
   t.ok((await text(page, '#workoutList .card-stats')).includes('30분 · 5km · 6:00/km'), `페이스 (${await text(page, '#workoutList .card-stats')})`);
+  await tab(page, 'workouts');
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList [data-add-warmup], #workoutList [data-drop-add]').count(), 0, '+ 워밍업·↘ 드롭 없음');
   t.eq(await page.evaluate(() => [minutesOf(day().workouts[0]), isEstimated(day().workouts[0])]), [30, false], '운동 시간 = 적은 시간 (추정 아님)');
   t.eq(await page.evaluate(() => burnOf(day().workouts[0], 70)), await page.evaluate(() => Math.round(metOf('러닝머신') * 70 * 0.5)), '소모 칼로리 = MET × 체중 × 적은 시간 (30분)');
@@ -38,17 +52,23 @@ export default async function (t) {
   await page.click('[data-add-set]');
   await wait(page, 80);
   t.eq(await page.evaluate(() => day().workouts[0].sets[1]), { min: 31, km: 5.5, done: false }, '+ 세트는 시간·거리 그대로 (인터벌)');
+  await tab(page, 'workouts');
   await page.click('[data-del-set$=":1"]');
   await wait(page, 80);
 
   // ── 다음 날: 지난번 시간·거리 그대로 ──
   await page.evaluate(() => { currentDate = shiftDate(todayStr(), 2); render(); });
+  await tab(page, 'now');
   await page.fill('#exName', '트레드밀');                 // 다른 이름이어도 같은 운동
+  await tab(page, 'now');
   await page.dispatchEvent('#exName', 'input');
   await wait(page, 80);
+  await tab(page, 'now');
   t.eq(await page.$$eval('#perSetBox input', (els) => els.map((e) => e.value)), ['31', '5.5'], '지난번 시간·거리로 채움');
   t.ok((await text(page, '#exHint')).includes('31분 5.5km'), `지난번 줄 (${await text(page, '#exHint')})`);
+  await tab(page, 'now');
   await page.fill('[data-ps="0:km"]', '6');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   await wait(page, 100);
 
@@ -78,12 +98,17 @@ export default async function (t) {
 
   // ── 부위 버튼으로 유산소를 고르면 (목록에 없는 운동) ──
   await tab(page, 'workouts');
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', '내맘대로운동');
+  await tab(page, 'now');
   await page.dispatchEvent('#exName', 'input');
   await wait(page, 80);
+  await tab(page, 'now');
   const before = await page.$$eval('#perSetBox input', (els) => els.map((e) => e.dataset.ps.split(':')[1]));
   await page.click('[data-part-pick="유산소"]');
   await wait(page, 80);
+  await tab(page, 'now');
   const after = await page.$$eval('#perSetBox input', (els) => els.map((e) => e.dataset.ps.split(':')[1]));
   t.ok(before.includes('weight') && after.join() === 'min,km', '부위 버튼에서 유산소를 고르면 표가 시간·거리로');
 

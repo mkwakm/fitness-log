@@ -6,6 +6,7 @@ export default async function (t) {
     navigator.canShare = (d) => !!d?.files?.length;
     navigator.share = async (d) => { window.__shared = { name: d.files[0].name, type: d.files[0].type, size: d.files[0].size }; };
   } });
+  await tab(page, 'workouts');
   t.ok(await page.locator('#shareDayBtn').isHidden(), '운동이 없으면 오운완 버튼 없음');
 
   await page.evaluate(([y]) => {
@@ -17,12 +18,13 @@ export default async function (t) {
       { id: 'c', name: '케이블푸시다운', sets: [{ weight: 25, reps: 12, done: false }] });
     save(); render();
   }, [ago(3)]);
+  await tab(page, 'workouts');
   t.ok(await page.locator('#shareDayBtn').isVisible(), '완료한 세트가 있으면 운동 카드 아래에 오운완 버튼');
   const order = await page.evaluate(() => {
-    const list = document.querySelector('#workoutList'), btn = document.querySelector('#shareDayBtn'), form = document.querySelector('#workoutForm');
-    return !!(list.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(btn.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const list = document.querySelector('#workoutList'), btn = document.querySelector('#shareDayBtn');
+    return !!(list.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_FOLLOWING);
   });
-  t.ok(order, '버튼은 운동 카드와 운동 추가 폼 사이 (카드 위에 얹지 않음)');
+  t.ok(order, '버튼은 운동 카드 아래 (카드 위에 얹지 않음 — 폼은 "지금" 탭으로 갔다)');
 
   // ── 카드에 들어가는 숫자 ──
   const data = await page.evaluate(() => shareCardData(todayStr()));
@@ -35,6 +37,7 @@ export default async function (t) {
   t.ok(data.min > 0 && data.burn > 0, '시간을 안 쟀으면 세트로 추정한 시간과 소모');
 
   // ── 미리보기 · 공유 ──
+  await tab(page, 'workouts');
   await page.click('#shareDayBtn');
   t.ok(await page.locator('#shareSheet').isVisible(), '누르자마자 창이 열림 (그림은 뒤이어)');
   await page.waitForFunction((d) => shareImg.dataset.date === d && shareImg.complete && shareImg.naturalWidth > 0, await page.evaluate(() => todayStr()));

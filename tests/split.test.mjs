@@ -115,6 +115,7 @@ export default async function (t) {
   // ── 쉬는 날 ──
   await page.evaluate(() => { currentDate = '2026-10-07'; render(); });   // 수요일
   t.ok((await card()).includes('오늘은 쉬는 날이에요') && (await card()).includes('다음 운동은'), '쉬는 요일엔 휴식 안내 + 다음 차례');
+  await tab(page, 'workouts');   // 분할 칩을 누르면 앱이 "지금" 탭으로 간다
   await page.click('[data-rest-anyway]');
   t.ok((await card()).includes('차례') && !!(await page.$('[data-split-own]')), '그래도 운동할래요 → 평소 화면');
   t.eq(await page.evaluate(() => isRestDay('2026-10-07') && !day().split), true, '휴식일 설정·기록은 안 바뀜');
@@ -156,7 +157,7 @@ export default async function (t) {
     const r = await page.evaluate(() => ({
       over: document.documentElement.scrollWidth - innerWidth,
       cardOver: [...document.querySelectorAll('#splitCard *')].filter((x) => x.getBoundingClientRect().right > innerWidth + 0.5).length,
-      small: [...document.querySelectorAll('#splitCard button:not(.link-btn)')].filter((x) => x.getBoundingClientRect().height < 40).length,
+      small: [...document.querySelectorAll('#splitCard button:not(.link-btn)')].filter((x) => x.getClientRects().length && x.getBoundingClientRect().height < 40).length,
     }));
     t.ok(r.over <= 0 && r.cardOver === 0, `${vw}px 가로 넘침 없음`);
     t.eq(r.small, 0, `${vw}px 버튼 40px 이상`);

@@ -18,29 +18,40 @@ export default async function (t) {
   await tab(page, 'workouts');
 
   // ── 운동별 메모 ──
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', '벤치프레스');
   await wait(page, 80);
   t.ok((await text(page, '#exHint')).includes('메모 와이드그립'), '폼 안내에 지난번 메모가 따라옴');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   t.ok((await text(page, '#workoutList')).includes('메모 와이드그립'), '카드의 지난번 줄에도');
+  await tab(page, 'workouts');
   await page.fill('.ex-note', '  발 고정  ');
+  await tab(page, 'workouts');
   await page.locator('.ex-note').blur();
   t.eq(await page.evaluate(() => day().workouts[0].note), '발 고정', '메모 저장 (앞뒤 공백 정리)');
+  await tab(page, 'workouts');
   await page.fill('.ex-note', '   ');
+  await tab(page, 'workouts');
   await page.locator('.ex-note').blur();
   t.eq(await page.evaluate(() => day().workouts[0].note), null, '비우면 null');
+  await tab(page, 'workouts');
   await page.fill('.ex-note', '발 고정');
+  await tab(page, 'workouts');
   await page.locator('.ex-note').blur();
 
   // ── 부위: 이름으로 짐작하되 직접 고른 게 이긴다 ──
   t.eq(await page.evaluate(() => ['벤치프레스', '바벨컬', '케이블푸시다운', '레그컬', '풀오버'].map(autoPart)),
     ['가슴', '이두', '삼두', '하체', '가슴'], '이름으로 짐작: 팔은 이두·삼두로 나뉘고, 레그컬은 하체');
+  await tab(page, 'now');
   await page.fill('#exName', '풀오버');
   await wait(page, 80);
   t.eq(await page.evaluate(() => [...document.querySelectorAll('#partPick .part-chip')].map((b) => b.textContent.trim())),
     ['가슴', '등', '하체', '어깨', '이두', '삼두', '코어', '유산소'], '폼에 부위 버튼 8개');
   t.eq(await page.evaluate(() => document.querySelector('#partPick .part-chip.on')?.textContent.trim()), '가슴', '안 고르면 짐작한 부위가 눌려 있음');
   await page.click('[data-part-pick="등"]');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   await wait(page, 100);
   t.eq(await page.evaluate(() => partOf('풀오버')), '등', '직접 고른 부위로 저장 (풀오버는 가슴인지 등인지 앱이 모른다)');
@@ -48,15 +59,20 @@ export default async function (t) {
   t.eq(await page.evaluate(() => state.profile.parts['덤벨풀오버']), '등', '이름에 붙여 기억 (다음에 또 안 골라도 됨). 풀오버는 덤벨풀오버의 다른 이름이라 정식 이름 키로');
   t.ok(await page.evaluate(() => dayParts(day()).includes('등')), '달력·밸런스에도 고른 부위로 들어감');
   await page.evaluate(() => { $('#exName').value = '벤치프레스'; updateExHint(); });
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   await wait(page, 100);
   t.eq(await page.evaluate(() => state.profile.parts['벤치프레스']), undefined, '짐작과 같은 부위를 고르면 굳이 저장하지 않음');
 
   // 카드에서도 고칠 수 있고, 같은 걸 다시 누르면 자동으로 돌아간다
   await page.evaluate(() => { day().workouts = [{ id: 'p', name: '풀오버', sets: [{ weight: 20, reps: 10 }] }]; save(); render(); });
+  await tab(page, 'workouts');
+  await tab(page, 'workouts');
   await page.click('#workoutList .ex-head');
   await wait(page, 100);
+  await tab(page, 'workouts');
   await page.click('#workoutList [data-meta-id] summary');
+  await tab(page, 'workouts');
   await page.click('#workoutList [data-set-part="풀오버"][data-part="등"]');
   await wait(page, 100);
   t.eq(await page.evaluate(() => partOf('풀오버')), '가슴', '카드에서 같은 부위를 다시 누르면 짐작한 값으로 되돌아감');

@@ -15,6 +15,7 @@
 <body>
   <!-- 아이콘: 같은 굵기의 단색 선 그림. 색깔 이모지 대신 (사용자: 이모지가 너무 많다). JS에서는 ic('이름') -->
   <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11"/></symbol>
     <symbol id="i-food" viewBox="0 0 24 24"><path d="M7 3v8M5 3v4.5a2 2 0 0 0 4 0V3M7 11v10M16.5 3c-1.8 1-2.7 3.2-2.7 6.2 0 2.6 1.1 3.8 2.7 3.8V21"/></symbol>
     <symbol id="i-cal" viewBox="0 0 24 24"><path d="M3.5 5.5h17v15h-17zM3.5 10h17M8 3v4.5M16 3v4.5"/></symbol>
@@ -49,6 +50,7 @@
 
   <!-- 운동이 주, 식단은 선택 (사용자 요구). 앱을 열면 운동 탭이 먼저 보인다 -->
   <nav class="tabs">
+    <button class="tab" data-tab="now"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>지금</button>
     <button class="tab active" data-tab="workouts"><svg class="ic" aria-hidden="true"><use href="#i-dumbbell"/></svg>운동</button>
     <button class="tab" data-tab="meals"><svg class="ic" aria-hidden="true"><use href="#i-food"/></svg>식단</button>
     <button class="tab" data-tab="history"><svg class="ic" aria-hidden="true"><use href="#i-cal"/></svg>기록</button>
@@ -104,17 +106,9 @@
     </section>
 
     <!-- 운동 -->
-    <section id="workouts" class="panel active">
-      <div class="summary" id="workoutSummary"></div>
-      <!-- 오늘의 운동: 분할 순서로 오늘 무슨 운동 차례인지, 지난번 그 날 뭘 했는지 (운동 전에 고르고 꺼내 온다) -->
-      <div class="card split-card" id="splitCard" hidden></div>
-
-
-      <!-- 운동 중엔 카드가 주인공이라 맨 위에. 운동 추가 폼은 그 아래("다음 운동"), 소모 칼로리·설정은 맨 아래 -->
-      <div class="card" id="planCard" hidden></div>
-      <div id="workoutList"></div>
-      <!-- 오운완 카드: 운동 카드 아래(카드 위에 얹지 않는다). 완료한 세트가 있을 때만 -->
-      <button id="shareDayBtn" class="share-entry" data-share-day hidden><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg>오운완 카드</button>
+    <!-- 운동 중에 기록하는 곳. 폼이 카드 아래에 있으면 운동을 넣을수록 밑으로 밀려서 따로 뺐다
+         (사용자: "운동 탭에서 내리면서 기록하는 방식 말고 탭을 하나 더"). 오늘 한 운동은 운동 탭에. -->
+    <section id="now" class="panel">
       <form id="workoutForm" class="card form">
         <!-- 운동이 200가지가 넘어서 자동완성만으론 뭐가 있는지 모른다. "목록" 버튼으로 부위별 목록을 연다 -->
         <div class="ex-name-row">
@@ -145,6 +139,20 @@
         <button type="button" class="ss-add" id="ssAdd"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg>슈퍼세트로 같이 추가</button>
         <button type="submit" class="primary">운동 추가</button>
       </form>
+      <button type="button" id="nowAdded" class="now-added" hidden></button>
+    </section>
+
+    <section id="workouts" class="panel active">
+      <div class="summary" id="workoutSummary"></div>
+      <!-- 오늘의 운동: 분할 순서로 오늘 무슨 운동 차례인지, 지난번 그 날 뭘 했는지 (운동 전에 고르고 꺼내 온다) -->
+      <div class="card split-card" id="splitCard" hidden></div>
+
+
+      <!-- 운동 중엔 카드가 주인공이라 맨 위에. 운동 추가 폼은 그 아래("다음 운동"), 소모 칼로리·설정은 맨 아래 -->
+      <div class="card" id="planCard" hidden></div>
+      <div id="workoutList"></div>
+      <!-- 오운완 카드: 운동 카드 아래(카드 위에 얹지 않는다). 완료한 세트가 있을 때만 -->
+      <button id="shareDayBtn" class="share-entry" data-share-day hidden><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg>오운완 카드</button>
       <div class="card" id="routineCard" hidden></div>
       <!-- 소모 칼로리 창 -->
       <div class="card burn">

@@ -32,9 +32,12 @@ export default async function (t) {
 
   // ── 세트 기록표 ──
   await tab(page, 'workouts');
+  await tab(page, 'workouts');
   await page.fill('#bodyWeight', '75');
+  await tab(page, 'workouts');
   await page.dispatchEvent('#bodyWeight', 'input');
   await addWorkout(page, '벤치프레스', { sets: 3, weight: 60, reps: 10 });
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList .set-row:not(.head)').count(), 3, '세트 3줄');
 
   const row2 = page.locator('#workoutList .set-row:not(.head)').nth(1);
@@ -47,9 +50,12 @@ export default async function (t) {
 
   await page.click('[data-add-set]');
   await wait(page, 100);
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList .set-row:not(.head)').count(), 4, '세트 추가');
+  await tab(page, 'workouts');
   await page.locator('[data-del-set]').last().click();
   await wait(page, 100);
+  await tab(page, 'workouts');
   t.eq(await page.locator('#workoutList .set-row:not(.head)').count(), 3, '세트 삭제');
 
   // ── 완료 체크한 세트만 집계 ──
@@ -92,7 +98,9 @@ export default async function (t) {
   const w0 = () => page.evaluate(() => day().workouts[0].sets[0].weight);
   await page.locator('[data-step$=":weight:-1"]').first().click();
   t.eq(await w0(), 57.5, '− 한 번 = 2.5kg');
+  await tab(page, 'workouts');
   await page.fill('#weightStep', '5');
+  await tab(page, 'workouts');
   await page.dispatchEvent('#weightStep', 'input');
   await page.locator('[data-step$=":weight:1"]').first().click();
   t.eq(await w0(), 62.5, '단위를 5로 바꾸면 + 한 번 = 5kg');

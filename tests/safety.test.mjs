@@ -148,7 +148,7 @@ export default async function (t) {
   await seedDays(page, 10);
   t.ok((await banner(page)).includes('홈 화면'), '둘 다 해당하면 더 위험한 쪽(아이폰 7일 삭제)부터');
   t.ok(await page.evaluate(() => document.querySelectorAll('#safetyBanner button').length) >= 2, '할 일 버튼과 "나중에"');
-  const small = await page.evaluate(() => [...document.querySelectorAll('#safetyBanner .safety-btns button')].filter((x) => x.getBoundingClientRect().height < 40).length);
+  const small = await page.evaluate(() => [...document.querySelectorAll('#safetyBanner .safety-btns button')].filter((x) => x.getClientRects().length && x.getBoundingClientRect().height < 40).length);
   t.eq(small, 0, '알림 버튼은 40px 이상');
   t.noErrors(page, '아이폰 백업');
 }

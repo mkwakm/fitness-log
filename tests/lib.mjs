@@ -86,13 +86,19 @@ export function makeT(browser, name) {
 }
 
 // 페이지 안에서 자주 쓰는 동작
-export const tab = async (page, name) => { await page.click(`[data-tab="${name}"]`); await page.waitForTimeout(150); };
+// 이미 그 탭이면 아무것도 안 한다 — 폼(지금 탭)과 카드(운동 탭)를 오가느라 자주 불린다.
+export const tab = async (page, name) => {
+  if (await page.evaluate((n) => document.querySelector(`[data-tab="${n}"]`)?.classList.contains('active'), name)) return;
+  await page.click(`[data-tab="${name}"]`);
+  await page.waitForTimeout(150);
+};
 export const text = async (page, sel) => ((await page.textContent(sel)) ?? '').replace(/\s+/g, ' ').trim();
 export const wait = (page, ms) => page.waitForTimeout(ms);
 
 // 운동 카드는 종목·세트 수만 보이게 접혀 있는 게 기본이다(폼으로 방금 넣은 것만 펼쳐진다).
 // 세트 표·메모·기록처럼 속에 있는 것을 건드리려면 머리를 눌러 펼친다.
 export async function openEx(page, i = 0) {
+  await tab(page, 'workouts');   // 카드는 운동 탭에 있다
   const head = page.locator('#workoutList .ex-head').nth(i);
   if ((await head.getAttribute('aria-expanded')) === 'false') await head.click();
   await page.waitForTimeout(80);
@@ -104,6 +110,7 @@ export async function openAllEx(page) {
 
 // 운동 폼으로 운동 하나 추가 (기본인 세트별 표를 쓴다). weight가 null이면 맨몸.
 export async function addWorkout(page, name, { sets = 3, weight = null, reps = 10 } = {}) {
+  await tab(page, 'now');          // 운동 추가 폼은 "지금" 탭에 있다
   await page.fill('#exName', name);
   await page.fill('#exSets', String(sets));
   await page.dispatchEvent('#exSets', 'input');
@@ -113,6 +120,7 @@ export async function addWorkout(page, name, { sets = 3, weight = null, reps = 1
   }
   await page.click('#workoutForm button[type=submit]');
   await page.waitForTimeout(100);
+  await tab(page, 'workouts');     // 넣고 나면 보통 카드를 본다 (앱은 "지금" 탭에 머문다)
 }
 
 // 서비스워커는 file://에서 안 돈다. 저장소 폴더를 그대로 내주는 작은 서버.

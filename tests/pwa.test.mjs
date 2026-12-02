@@ -1,5 +1,5 @@
 // 서비스워커·오프라인·업데이트. file://에선 안 돌아서 작은 서버로 띄운다.
-import { serve, wait, ROOT } from './lib.mjs';
+import { serve, wait, tab, ROOT } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,7 +22,10 @@ export default async function (t) {
     await page.waitForSelector('#mealList', { state: 'attached' });
     t.eq(await page.evaluate(() => day().meals[0]?.name), '오프라인전', '오프라인에서도 열리고 기록이 그대로');
     await page.click('[data-tab="workouts"]');
+    await tab(page, 'now');
+    await tab(page, 'now');
     await page.fill('#exName', '오프라인운동');
+    await tab(page, 'now');
     await page.click('#workoutForm button[type=submit]');
     t.eq(await page.evaluate(() => day().workouts.length), 1, '오프라인에서도 기록됨');
     await page.context().setOffline(false);

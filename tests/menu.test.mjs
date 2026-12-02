@@ -67,16 +67,23 @@ export default async function (t) {
 
   // ── 체중 칸: 마지막으로 적은 체중 그대로 (안내문 없이) ──
   t.eq(await page.locator('#weightHint').count(), 0, '"안 적으면 ○kg으로 계산해요" 안내 없음');
+  await tab(page, 'workouts');
   t.eq(await page.inputValue('#bodyWeight'), '', '한 번도 안 적었으면 빈칸');
+  await tab(page, 'workouts');
   await page.fill('#bodyWeight', '78.5');
+  await tab(page, 'workouts');
   await page.dispatchEvent('#bodyWeight', 'input');
   await page.evaluate(() => { document.activeElement.blur(); flushSave(); currentDate = shiftDate(todayStr(), 1); render(); });   // 칸에 포커스가 있으면 다시 그려도 안 바꾼다
+  await tab(page, 'workouts');
   t.eq(await page.inputValue('#bodyWeight'), '78.5', '다음 날엔 마지막으로 적은 체중이 들어가 있음');
   t.eq(await page.evaluate(() => [day().weight ?? null, bodyWeight()]), [null, 78.5], '그 날 체중으로 저장하진 않고, 계산은 그 값으로');
+  await tab(page, 'workouts');
   await page.fill('#bodyWeight', '77');
+  await tab(page, 'workouts');
   await page.dispatchEvent('#bodyWeight', 'input');
   t.eq(await page.evaluate(() => day().weight), 77, '고치면 그 날 체중으로 기록');
   await page.evaluate(() => { document.activeElement.blur(); currentDate = shiftDate(todayStr(), -3); render(); });
+  await tab(page, 'workouts');
   t.eq(await page.inputValue('#bodyWeight'), '77', '그 전 기록이 없는 날도 마지막으로 적은 체중');
 
   // ── 기록 탭 아래(부위별 볼륨 추이 밑)는 전부 메뉴로 ──

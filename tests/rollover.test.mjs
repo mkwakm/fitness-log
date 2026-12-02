@@ -1,13 +1,17 @@
 // 앱을 열어 둔 채 날이 바뀌었을 때 (휴대폰은 앱을 닫지 않고 두었다가 다음 날 다시 여는 일이 잦다)
 // 예전엔 화면이 어제에 머물러 오늘 운동이 어제 날짜로 들어가고, "오늘"에만 뜨는 ⏱ 휴식 버튼이 사라졌다.
-import { text, wait } from './lib.mjs';
+import { text, wait, tab } from './lib.mjs';
 
 const KST = { timezoneId: 'Asia/Seoul' };
 const at = (s) => ({ time: new Date(`${s}+09:00`) });
 const resume = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const addEx = async (page, name) => {
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', name);
+  await tab(page, 'now');
   await page.dispatchEvent('#exName', 'input');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   await wait(page, 100);
 };

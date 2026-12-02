@@ -90,21 +90,28 @@ export default async function (t) {
 
   // ── 폼: 다른 이름이면 어느 운동인지 한 줄, 적은 이름은 그대로 ──
   await tab(page, 'workouts');
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', '렛풀다운');
   await wait(page, 80);
   const hint = await text(page, '#exHint');
   t.ok(hint.startsWith('= 랫풀다운'), '다른 이름으로 적으면 "= 랫풀다운"');
   t.ok(hint.includes('지난번'), '지난 기록도 같이 (랫풀다운으로 적은 날)');
+  await tab(page, 'now');
   await page.fill('#exName', '랫풀다운');
   await wait(page, 80);
   t.ok(!(await text(page, '#exHint')).includes('='), '정식 이름이면 그 줄 없음');
+  await tab(page, 'now');
   await page.fill('#exName', '사레레');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   await wait(page, 100);
   t.eq(await page.evaluate(() => day().workouts.at(-1).name), '사레레', '적은 이름은 바꾸지 않음');
+  await tab(page, 'now');
   t.ok((await page.$$eval('#exSuggestions option', (x) => x.length)) >= 200, '자동완성에 목록 전체');
 
   // ── 📋 운동 고르기 ──
+  await tab(page, 'now');
   await page.click('#workoutForm [data-ex-pick="main"]');
   t.ok(await page.evaluate(() => !$('#pickSheet').hidden), '📋 목록을 누르면 창이 열림');
   t.eq(await page.$eval('#pickTabs .part-chip.on', (e) => e.textContent), '최근', '기록이 있으면 "최근"부터');
@@ -139,25 +146,30 @@ export default async function (t) {
   await page.fill('#pickSearch', '사레');
   await page.click('#pickList [data-pick-name="사레레"]');
   t.ok(await page.evaluate(() => $('#pickSheet').hidden), '고르면 창이 닫힘');
+  await tab(page, 'now');
   t.eq(await page.inputValue('#exName'), '사레레', '이름 칸에 들어감');
   t.eq(await page.evaluate(() => perSet.map((s) => s.weight)), expectSets, '지난번 세트대로 표가 채워짐 (이름을 친 것과 같음)');
 
   await page.click('[data-part-pick="코어"]');
+  await tab(page, 'now');
   await page.click('#workoutForm [data-ex-pick="main"]');
   t.eq(await page.$eval('#pickTabs .part-chip.on', (e) => e.textContent), '코어', '부위를 먼저 눌렀으면 그 부위부터');
   await page.click('#pickList [data-pick-name="플랭크"]');
   t.eq(await page.evaluate(() => [$('#exName').value, partPick]), ['플랭크', null], '앞 운동에 눌러 둔 부위는 풀림');
 
   // 뒤로가기·ESC로 닫힘
+  await tab(page, 'now');
   await page.click('#workoutForm [data-ex-pick="main"]');
   await page.goBack().catch(() => {});
   await wait(page, 150);
   t.ok(await page.evaluate(() => $('#pickSheet').hidden && !layers.length), '휴대폰 뒤로가기로 닫힘');
+  await tab(page, 'now');
   await page.click('#workoutForm [data-ex-pick="main"]');
   await page.keyboard.press('Escape');
   t.ok(await page.evaluate(() => $('#pickSheet').hidden), 'ESC로 닫힘');
 
   // 슈퍼세트 칸에서도
+  await tab(page, 'now');
   await page.click('#ssAdd');
   await page.click('[data-ex-pick="0"]');
   await page.click('[data-pick-tab="등"]');
@@ -167,6 +179,7 @@ export default async function (t) {
   // ── 휴대폰 화면 ──
   for (const vw of [375, 320]) {
     await page.setViewportSize({ width: vw, height: 760 });
+    await tab(page, 'now');
     await page.click('#workoutForm [data-ex-pick="main"]');
     await page.click('[data-pick-tab="가슴"]');
     const r = await page.evaluate(() => ({

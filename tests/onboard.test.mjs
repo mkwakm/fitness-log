@@ -40,6 +40,7 @@ export default async function (t) {
   t.eq(ws[0], ['벤치프레스', 4, 8, null], '세트·횟수는 루틴대로, 무게는 비어 있음 (처음이라)');
   t.eq(ws.length, 5, '5종');
   t.eq(await page.evaluate(() => [day().split, day().plan]), ['가슴·삼두', '가슴·삼두'], '오늘 분할·계획으로 적힘');
+  await tab(page, 'workouts');
   t.ok(await page.locator('#planCard').isVisible(), '계획 카드로 했음/남음');
 
   // ── 다시 열어도 안 뜸 ──

@@ -24,17 +24,23 @@ export default async function (t) {
   });
   await openEx(page, 0);
   await openEx(page, 1);
+  await tab(page, 'workouts');
   t.eq(await page.$$eval('#workoutList .plate-line', (x) => x.map((e) => e.textContent.trim())), ['60kg · 한쪽 20'], '바벨 운동 카드에만, 아직 안 한 다음 세트 무게로');
+  await tab(page, 'workouts');
   await page.click('[data-toggle="b:0"]');
   await page.evaluate(() => stopRest());
   t.eq(await text(page, '#workoutList .plate-line'), '100kg · 한쪽 20 · 20', '세트를 끝내면 다음 세트 무게로');
+  await tab(page, 'workouts');
   await page.click('[data-toggle="b:1"]');
   await page.evaluate(() => stopRest());
+  await tab(page, 'workouts');
   t.eq(await page.$$eval('#workoutList .plate-line', (x) => x.length), 0, '다 끝내면 안 보임');
+  await tab(page, 'workouts');
   await page.click('[data-toggle="b:1"]');
   await page.evaluate(() => stopRest());
 
   // ── 계산기 창 ──
+  await tab(page, 'workouts');
   await page.click('#workoutList .plate-line');
   t.ok(await page.evaluate(() => !$('#plateSheet').hidden), '원판 줄을 누르면 계산기');
   t.eq(await page.inputValue('#plateKg'), '100', '그 무게로 열림');
@@ -64,6 +70,7 @@ export default async function (t) {
   await page.click('[data-plate-size="1.25"]');
   await page.keyboard.press('Escape');
   t.ok(await page.evaluate(() => $('#plateSheet').hidden && !layers.length), 'ESC로 닫힘');
+  await tab(page, 'workouts');
   await page.click('#workoutList .plate-line');
   await page.goBack().catch(() => {});
   await wait(page, 150);
@@ -75,25 +82,36 @@ export default async function (t) {
   // ── 워밍업 자동: 카드 ──
   await page.evaluate(() => { day().workouts = [{ id: 's', name: '스쿼트', sets: [{ weight: 100, reps: 5 }, { weight: 100, reps: 5 }] }]; save(); render(); });
   await openEx(page, 0);
+  await tab(page, 'workouts');
   await page.click('[data-add-warmup="s"]');
   t.eq(await page.evaluate(() => day().workouts[0].sets.map((s) => `${s.warmup ? 'W' : ''}${s.weight}x${s.reps}`)),
     ['W20x10', 'W40x5', 'W60x3', 'W80x2', '100x5', '100x5'], '+ 워밍업 (처음): 빈 바부터 한 번에');
   t.eq(await text(page, '#workoutList .plate-line'), '20kg · 빈 바', '원판 줄은 첫 워밍업(빈 바)부터');
 
   // ── 워밍업 자동: 폼 ──
+  await tab(page, 'now');
+  await tab(page, 'now');
   await page.fill('#exName', '벤치프레스');
+  await tab(page, 'now');
   await page.dispatchEvent('#exName', 'input');
   await page.evaluate(() => { perSet = defaultPerSet(3); perSetTouched = false; renderPerSet(); });
+  await tab(page, 'now');
   await page.click('#warmupAuto');
   t.ok((await text(page, '#exHint')).includes('1세트 무게를 먼저'), '무게가 없으면 먼저 적으라고');
   t.eq(await page.evaluate(() => perSet.length), 3, '표는 그대로');
+  await tab(page, 'now');
   for (const i of [0, 1, 2]) await page.fill(`[data-ps="${i}:weight"]`, '80');
+  await tab(page, 'now');
   await page.click('#warmupAuto');
   t.eq(await page.evaluate(() => perSet.map((s) => `${s.warmup ? 'W' : ''}${s.weight}`)), ['W20', 'W32.5', 'W47.5', 'W65', '80', '80', '80'], '1세트 80kg → 빈 바·32.5·47.5·65 워밍업을 표 맨 앞에');
+  await tab(page, 'now');
   t.eq(await page.inputValue('#exSets'), '7', '세트 칸도 7');
+  await tab(page, 'now');
   await page.fill('[data-ps="4:weight"]', '100');
+  await tab(page, 'now');
   await page.click('#warmupAuto');
   t.eq(await page.evaluate(() => perSet.map((s) => `${s.warmup ? 'W' : ''}${s.weight}`)), ['W20', 'W40', 'W60', 'W80', '100', '80', '80'], '다시 누르면 워밍업을 새로 짬 (겹쳐 쌓이지 않음)');
+  await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   await wait(page, 100);
   t.eq(await page.evaluate(() => day().workouts.at(-1).sets.filter((s) => s.warmup).length), 4, '넣으면 워밍업 4세트가 같이');

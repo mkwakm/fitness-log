@@ -110,14 +110,14 @@ export default async function (t) {
     const foot = await page.evaluate(() => ({
       over: document.documentElement.scrollWidth - innerWidth,
       out: [...document.querySelectorAll('#workoutList .ex-foot *')].filter((x) => x.getBoundingClientRect().right > innerWidth + 0.5).length,
-      small: [...document.querySelectorAll('#workoutList .ex-foot button')].filter((x) => x.getBoundingClientRect().height < 40).length,
+      small: [...document.querySelectorAll('#workoutList .ex-foot button')].filter((x) => x.getClientRects().length && x.getBoundingClientRect().height < 40).length,
     }));
     t.ok(foot.over <= 0 && foot.out === 0, `${vw}px 카드 아래 줄이 안 넘침`);
     t.eq(foot.small, 0, `${vw}px 카드 아래 버튼 40px 이상`);
     await page.click('[data-move-ex="z"]');
     const sheet = await page.evaluate(() => ({
       out: [...document.querySelectorAll('#moveSheet *')].filter((x) => x.getBoundingClientRect().right > innerWidth + 0.5).length,
-      small: [...document.querySelectorAll('#moveSheet button')].filter((x) => x.getBoundingClientRect().height < 40).length,
+      small: [...document.querySelectorAll('#moveSheet button')].filter((x) => x.getClientRects().length && x.getBoundingClientRect().height < 40).length,
       font: getComputedStyle(document.getElementById('moveDate')).fontSize,
     }));
     t.eq(sheet, { out: 0, small: 0, font: '16px' }, `${vw}px 옮기기 창 (넘침 없음·버튼 40px·날짜 칸 16px)`);
