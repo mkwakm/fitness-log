@@ -288,8 +288,6 @@ let exSheetName = null;
 const exOpen = new Set();
 const exMetaOpen = new Set();   // 시간·MET를 펼쳐 둔 운동 (다시 그려도 그대로 — 안 그러면 고치는 도중에 접힌다)   // 상세를 열어 둔 운동 이름 (안 열었으면 null)
 let partPick = null;      // 운동 폼에서 직접 고른 부위 (null이면 이름으로 짐작한 것을 쓴다)
-let focusOn = false;      // 집중 모드가 열려 있는지
-let focusAt = null;       // 집중 모드에서 보고 있는 세트 { id, i } — null이면 다음에 할 세트
 
 function todayStr(d = new Date()) {
   const off = d.getTimezoneOffset() * 60000;
@@ -711,7 +709,7 @@ function nextDrop(prev) {
 // ---------- 슈퍼세트 ----------
 // 두 운동 이상을 번갈아 하는 것(A1 → B1 → 휴식 → A2 → B2). 운동마다 묶음 표시(w.ss)를 달고,
 // **붙어 있는 운동끼리 같은 표시**면 한 묶음이다. 순서를 바꾸거나 지워서 떨어지면 저절로 풀린다(ssNormalize).
-// 볼륨·최고 기록·과부하는 지금처럼 운동별로 따로. 바뀌는 건 순서(집중 모드)와 휴식(묶음을 한 바퀴 돌아야 쉰다).
+// 볼륨·최고 기록·과부하는 지금처럼 운동별로 따로. 바뀌는 건 휴식뿐이다(묶음을 한 바퀴 돌아야 쉰다).
 function ssRuns(workouts) {
   const runs = [];
   workouts.forEach((w) => {
@@ -761,7 +759,7 @@ function ssRemap() {
   return (ss) => (ss ? (map.has(ss) ? map.get(ss) : (map.set(ss, uid()), map.get(ss))) : undefined);
 }
 
-// 오늘 가장 최근에 완료한 세트 (집중 모드 휴식 화면의 "방금 세트에 드롭")
+// 오늘 가장 최근에 완료한 세트 ("방금 세트에 드롭"이 붙을 자리)
 function lastDoneSet(d = day()) {
   let best = null;
   d.workouts.forEach((w) => w.sets.forEach((s, i) => {
@@ -817,7 +815,7 @@ function personalBest(name) {
 // 지난번에 목표 횟수를 다 채웠으면 다음엔 조금 올리라고 알려준다.
 // "다 채웠다"는 완료 체크한 세트가 2개 이상이고, 그 세트들의 횟수가 모두 첫 세트 이상인 경우.
 // ---------- 세트 강도: 몇 개 더 할 수 있었나 (RIR) ----------
-// set.rir = 0·1·2·3(3은 "3개 이상"). 고르는 건 선택이다(방금 완료한 세트 아래·집중 모드 휴식 화면).
+// set.rir = 0·1·2·3(3은 "3개 이상"). 고르는 건 선택이다(방금 완료한 세트 아래에만 뜬다).
 // 과부하 제안이 이걸 본다: 한계(0)였던 세트가 있으면 무게를 그대로, 모든 세트에 셋 이상 남았으면 두 단위 올린다.
 const RIR_CHOICES = [0, 1, 2, 3];
 function rirOf(s) {
@@ -1134,13 +1132,6 @@ function toggleSession() {
   renderSession();
   renderWorkouts();
 }
-function renderFocusBtn() {
-  const btn = $('#focusBtn');
-  const q = focusQueue();
-  btn.hidden = !q.length;
-  const left = q.filter((x) => !x.s.done).length;
-  btn.innerHTML = left ? `<b>${ic('focus')}집중 모드로 운동하기</b><span>남은 ${left}세트</span>` : `<b>${ic('focus')}집중 모드</b><span>오늘 세트를 다 했어요</span>`;   // 아이콘·이름은 한 덩어리 (따로 두면 양 끝으로 벌어진다)
-}
 // 운동 시간은 三 메뉴의 "운동 시간" 창에서 잰다(운동 탭에 카드로 두니 자리만 먹었다 — 사용자 요구).
 // 창을 닫아도 계속 재고, 도는 동안은 三 버튼에 점을 찍는다(10/12처럼 끄는 걸 잊지 않게).
 function sessionSeconds(d = state.days[currentDate]) {
@@ -1383,7 +1374,6 @@ function stopRest() {
   $('#restBar').hidden = true;
   saveUi();
   renderRestFab();
-  renderFocus();                  // 쉬는 화면에서 다음 세트 화면으로
 }
 function drawRest() {
   const left = restLeft();
@@ -1429,9 +1419,7 @@ function render() {
   renderRestFab();
   const note = $('#dayNote');
   if (document.activeElement !== note) note.value = day().note ?? '';
-  renderFocusBtn();
   renderSafety();
-  if (focusOn) renderFocus();
   if (scan) renderScan();             // 열어 둔 검토 화면도 같이 갱신 (되돌리기·날짜가 바뀌어도 맞게)
   if (exSheetName) renderExSheet();   // 열어 둔 상세도 같이 갱신 (안 하면 방금 적은 세트가 안 보인다)
   if (!$('#weightSheet').hidden) renderBodyPanel();   // 되돌리기·동기화로 바뀌어도 맞게
@@ -1773,7 +1761,7 @@ function renderWorkouts() {
   }).join('');
 }
 
-// 세트 아래에 붙는 드롭 줄 (카드·집중 모드 같이 쓴다)
+// 세트 아래에 붙는 드롭 줄
 // 본 세트 번호 (워밍업은 빼고 센다: W, W, 1, 2, 3)
 function setNo(w, i) {
   return w.sets.slice(0, i + 1).filter((s) => !s.warmup).length;
@@ -2032,10 +2020,10 @@ function exerciseLog(name) {
 
 const SHEET_ROWS = 30;   // 기록이 쌓여도 한 번에 다 그리면 무겁다
 
-// ---------- 전체 화면 창 (운동 상세·집중 모드) ----------
+// ---------- 전체 화면 창 (운동 상세·검토 화면 등) ----------
 // 휴대폰 뒤로가기로 닫히게, 열 때마다 history에 한 칸씩 넣는다(안 넣으면 뒤로가기에 앱이 꺼진다).
-// 집중 모드 위에 상세를 겹쳐 열 수 있어서, 뒤로가기는 맨 위 창부터 닫는다.
-const layers = [];        // 열린 순서대로 'focus', 'ex'
+// 창이 겹칠 수 있어서(1RM 그래프 위에 운동 상세) 뒤로가기는 맨 위 창부터 닫는다.
+const layers = [];        // 열린 순서대로 'ex', 'scan' …
 let pushed = 0;           // history에 넣은 칸 수
 let ownBacks = 0;         // ✕로 닫으며 우리가 부른 history.back() — 이때 오는 popstate는 무시한다
 function layerOpened(name) {
@@ -2068,7 +2056,6 @@ window.addEventListener('popstate', () => {
   else if (top === 'scan') closeScan(true);
   else if (top === 'move') closeMove(true);
   else if (top === 'ex') closeExSheet(true);
-  else if (top === 'focus') closeFocus(true);
 });
 
 function openExSheet(name) {
@@ -2471,7 +2458,7 @@ function moveItems(to) {
 }
 
 // ---------- 원판 계산기 ----------
-// 바벨 무게를 보면 한쪽에 무슨 원판을 끼울지 바로 알려 준다(카드의 다음 세트 아래 한 줄, 집중 모드의 무게 아래).
+// 바벨 무게를 보면 한쪽에 무슨 원판을 끼울지 바로 알려 준다(카드의 다음 세트 아래 한 줄).
 // 누르면 계산기 창: 무게를 바꿔 보고, 바 무게·있는 원판을 정한다(헬스장마다 달라서 profile.plates).
 const PLATE_SIZES = [25, 20, 15, 10, 5, 2.5, 1.25, 0.5];
 const DEFAULT_PLATES = { bar: 20, sizes: [20, 15, 10, 5, 2.5, 1.25] };   // 25kg은 없는 헬스장이 많아 기본은 끔
@@ -2553,7 +2540,7 @@ function setPlateCfg(change) {
   state.profile.plates = { bar: cfg.bar, sizes: cfg.sizes };
   save();
   renderPlates();
-  render();                       // 카드·집중 모드의 원판 줄도 바뀐다
+  render();                       // 카드의 원판 줄도 바뀐다
 }
 
 // 워밍업 자동: 첫 본 세트 무게를 보고 가벼운 것부터 몇 세트를 한 번에 짠다.
@@ -2692,7 +2679,6 @@ const HELP = [
     <br><b>원판</b>: 바벨 운동은 다음 세트 무게를 "한쪽 20 · 10"처럼 알려줘요. 누르면 계산기가 열리고, 바 무게와 헬스장에 있는 원판을 정할 수 있어요.
     <br><b>워밍업 자동</b>(운동 폼)이나 카드의 첫 <b>+ 워밍업</b>은 1세트 무게를 보고 워밍업을 한 번에 짜요(바벨은 빈 바 → 40% → 60% → 80%).
     <br><b>날짜 옮기기</b>: 다른 날에 잘못 적었으면 카드 아래 <b>날짜 옮기기</b>(슈퍼세트는 묶음째), 식단 줄의 달력 버튼, 기록 탭 달력의 <b>다른 날로 옮기기</b>(그 날 운동 전부)로 옮겨요.
-    <br>집중 모드는 지금 할 세트 하나만 크게 띄우고 완료하면 휴식·다음 세트로 저절로 넘어가요.
     <br>지난 운동을 통째로 가져오려면 <b>기록</b> 탭 달력에서 그 날을 누르고 <b>↩ 오늘 운동으로 불러오기</b>.
     <br><b>운동 시간</b>은 왼쪽 위 <b>三 메뉴</b>에 있어요. 시작하면 창을 닫아도 계속 재고, 도는 동안은 三에 점이 떠요(끝내기를 잊지 않게). 밝기 바꾸기·도움말도 거기 있어요.`],
   ['식단은 선택이에요', `식단은 안 적어도 운동 기록과 통계는 그대로 돌아가요. 적고 싶은 날만 적으세요.
@@ -2710,7 +2696,7 @@ const HELP = [
     <br>식단 탭 하루 목표에서 <b>목표 + 소모 − 섭취 = 남은 칼로리</b>로 알려줘요.
     <br>체중 칸엔 마지막으로 적은 체중이 들어가 있어요. 바뀌었을 때만 고치면 그 날 체중으로 기록돼요.
 `],
-  ['세트 강도 (몇 개 더?)', `세트를 완료하면 그 세트 아래(집중 모드는 휴식 화면)에 <b>몇 개 더?</b> 0 · 1 · 2 · 3+ 가 떠요. 그 세트 뒤에 몇 개 더 할 수 있었는지 누르면 돼요(안 눌러도 괜찮아요).
+  ['세트 강도 (몇 개 더?)', `세트를 완료하면 그 세트 아래에 <b>몇 개 더?</b> 0 · 1 · 2 · 3+ 가 떠요. 그 세트 뒤에 몇 개 더 할 수 있었는지 누르면 돼요(안 눌러도 괜찮아요).
     다음번 제안이 이걸 봐요: 한계(0)까지 간 세트가 있었으면 <b>같은 무게로 한 번 더</b>, 모든 세트에 3개 이상 남았으면 <b>두 단위</b> 올리자고 해요. 같은 걸 다시 누르면 지워져요.`],
   ['유산소', `러닝·사이클·로잉머신처럼 부위가 <b>유산소</b>인 운동은 세트 표가 <b>시간(분)·거리(km)</b>로 바뀌어요. 목록에 없는 운동이면 운동 폼의 부위 버튼에서 <b>유산소</b>를 누르세요.
     인터벌은 세트를 나눠 적으면 돼요. 소모 칼로리는 적은 시간으로 계산하고, 카드·기록엔 페이스(1km에 몇 분)가 같이 나와요.
@@ -2725,7 +2711,7 @@ const HELP = [
     무게를 올리라는 제안이 뜰 때는 안 뜨고(올릴 수 있으면 정체가 아니니까), 한 주 안에 몰아서 한 건 정체로 안 봐요.`],
   ['처음 설정', `처음 열면 목표 → 내 정보 → 운동 방식을 물어요. 초보 프로그램(전신·상하체·3분할·밀기/당기기/하체)을 고르면 분할과 쉬는 요일, 날마다의 운동 목록이 들어가서
     운동 탭의 <b>오늘은 ○○ 차례</b>에서 <b>루틴으로 시작</b>을 누르면 돼요. 무게는 비어 있고, 다음번부터 지난 기록을 따라가요. 이 도움말 맨 아래에서 다시 할 수 있어요.`],
-  ['오운완 카드', `운동 카드 아래(완료한 세트가 있을 때)·집중 모드 마무리 화면·기록 탭 달력의 그 날 보기에서 <b>오운완 카드</b>를 누르면 그 날 운동이 이미지 한 장으로 나와요.
+  ['오운완 카드', `운동 카드 아래(완료한 세트가 있을 때)·기록 탭 달력의 그 날 보기에서 <b>오운완 카드</b>를 누르면 그 날 운동이 이미지 한 장으로 나와요.
     시간·볼륨·세트·소모와 운동마다 가장 센 세트, 신기록(PR)이 들어가요. <b>공유</b>로 인스타 스토리·카톡에 바로 올리거나 <b>이미지 저장</b>으로 사진첩에 저장하세요.`],
   ['기록·통계', `달력에서 날짜를 누르면 그 날 운동이 아래에 펼쳐져요. 달력 위 돋보기로 운동·음식·메모를 검색할 수 있어요.
     <br>부위별 밸런스와 주간 목표 세트는 <b>최근 7일</b>을 볼 때만 견줘요. 비워두면 목표 없이 세트 수만 봐요.
@@ -2757,242 +2743,22 @@ function closeHelp(fromPop = false) {
   layerClosed('help', fromPop);
 }
 
-// ---------- 집중 모드 ----------
-// 운동하는 동안은 카드 목록에서 세트 줄을 찾아 누르는 게 일이다. 지금 할 세트 하나만 크게 띄우고,
-// 완료 → 휴식 → 다음 세트로 저절로 넘어가게 한다. 기록은 카드 화면과 같은 데이터를 쓴다.
-function focusQueue(d = day()) {
-  return ssRuns(d.workouts).flatMap((run) => {
-    if (run.length < 2) return run[0].sets.map((s, i) => ({ w: run[0], i, s }));
-    // 슈퍼세트: A1 → B1 → A2 → B2 … (세트 수가 다르면 남는 쪽만 이어서)
-    const rounds = Math.max(...run.map((w) => w.sets.length));
-    const out = [];
-    for (let i = 0; i < rounds; i++) run.forEach((w) => { if (w.sets[i]) out.push({ w, i, s: w.sets[i] }); });
-    return out;
-  });
-}
-function focusCurrent() {
-  const q = focusQueue();
-  if (focusAt) {
-    const idx = q.findIndex((x) => x.w.id === focusAt.id && x.i === focusAt.i);
-    if (idx >= 0) return { ...q[idx], idx, q };
-  }
-  const idx = q.findIndex((x) => !x.s.done);
-  return idx < 0 ? { q, idx: -1 } : { ...q[idx], idx, q };
-}
-// 지금 세트 다음에 남은 세트 (끝까지 갔으면 앞에서 건너뛴 것)
-function nextPending(q, from) {
-  for (let k = 1; k <= q.length; k++) {
-    const x = q[(from + k) % q.length];
-    if (!x.s.done) return x;
-  }
-  return null;
-}
-
-function openFocus({ resume = false } = {}) {
-  focusOn = true;
-  focusAt = null;
-  // 집중 모드를 켰다는 건 지금 운동한다는 뜻 — 오늘이면 운동 시간도 같이 잰다(화면 꺼짐 방지도 따라온다)
-  if (!resume && currentDate === todayStr() && !sessionOn() && day().workouts.length) toggleSession();
-  $('#focusSheet').hidden = false;
-  layerOpened('focus');
-  saveUi();
-  renderFocus();
-}
-function closeFocus(fromPop = false) {
-  if (!focusOn) return;
-  focusOn = false;
-  focusAt = null;
-  $('#focusSheet').hidden = true;
-  layerClosed('focus', fromPop);
-  saveUi();
-  render();
-}
-
-function renderFocus() {
-  if (!focusOn) return;
-  const cur = focusCurrent();
-  const all = cur.q.length;
-  const doneN = cur.q.filter((x) => x.s.done).length;
-  $('#focusProgress').textContent = all ? `${doneN} / ${all}세트` : '';
-  $('#focusBar').style.width = all ? `${Math.round(doneN / all * 100)}%` : '0';
-  const body = $('#focusBody');
-  // 무게를 치는 중에 다시 그리면 입력이 끊긴다 (자동 동기화 등이 render를 부를 수 있다)
-  if (document.activeElement?.matches?.('#focusBody input')) return;
-  if (!all) {
-    body.innerHTML = `<div class="focus-finish"><p class="muted">오늘 운동이 아직 없어요.</p>
-      <button class="focus-main primary" data-focus-addex>+ 운동 추가하러 가기</button></div>`;
-  } else if (!cur.w) {
-    body.innerHTML = focusFinishHtml();
-  } else if (restEndAt > 0 && !cur.s.done) {
-    body.innerHTML = focusRestHtml(cur);
-  } else {
-    body.innerHTML = focusSetHtml(cur);
-  }
-}
-
-function focusSetHtml({ w, i, s, idx, q }) {
-  const last = lastRecord(w.name);
-  const tip = i === 0 && !s.done ? overloadTip(w.name) : null;   // 첫 세트에만 (세트마다 띄우면 잔소리)
-  const field = (key, label, unit, attrs) => `
-    <div class="focus-field">
-      <span class="focus-label">${label}</span>
-      <div class="focus-stepper">
-        <button data-focus-step="${key}:-1" aria-label="${label} 줄이기">−</button>
-        <label class="focus-num"><input type="number" ${attrs} value="${s[key] ?? ''}" data-focus-edit="${key}" aria-label="${label}"><span>${unit}</span></label>
-        <button data-focus-step="${key}:1" aria-label="${label} 늘리기">+</button>
-      </div>
-    </div>`;
-  return `
-    ${focusSsHtml(w)}
-    <button class="focus-ex" data-ex-detail="${esc(w.name)}">${esc(w.name)} <span aria-hidden="true">›</span></button>
-    <div class="focus-sets">
-      <span class="focus-set">${s.warmup ? '워밍업' : `${setNo(w, i)}세트`} <span class="muted">/ ${workSets(w).length}</span></span>
-      <span class="focus-dots">${w.sets.map((x, k) => `<i class="${x.done ? 'on' : ''} ${k === i ? 'cur' : ''}"></i>`).join('')}</span>
-    </div>
-    ${cardioMode(w) ? `${field('min', '시간', '분', 'inputmode="decimal" min="0" step="1"')}
-    ${field('km', '거리', 'km', 'inputmode="decimal" min="0" step="0.1"')}` : `${field('weight', '중량', 'kg', 'inputmode="decimal" min="0" step="0.5" placeholder="맨몸"')}
-    ${isBarbell(w.name) && Number(s.weight) > 0 ? `<button class="plate-line focus-plates" data-plates="${s.weight}">${ic('plate')}${plateText(s.weight)}</button>` : ''}
-    ${field('reps', '횟수', '회', 'inputmode="numeric" min="0" step="1"')}
-    ${dropsOf(s).length ? `<div class="set-table focus-drops">${dropRowsHtml(w, i, s)}</div>` : ''}
-    <button class="link-btn focus-drop" data-drop-add="${w.id}:${i}">↘ 드롭 추가 (무게 내려 이어서)</button>`}
-    ${last ? `<p class="hint focus-hint">↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))}${
-      last.workout.note ? `<br><span class="note-tag">메모</span> ${esc(last.workout.note)}` : ''}</p>` : ''}
-    ${tip ? `<p class="tip focus-hint">${overloadText(tip)}</p>` : ''}
-    ${i === 0 && !s.done && plateauFor(w.name, tip) ? `<p class="tip stall focus-hint">${plateauText(plateauFor(w.name, tip))}</p>` : ''}
-    <button class="focus-main ${s.done ? '' : 'primary'}" data-focus-done>${s.done ? '↺ 완료 취소' : '✓ 세트 완료'}</button>
-    <div class="focus-nav">
-      <button data-focus-move="-1" ${idx === 0 ? 'disabled' : ''}>‹ 이전</button>
-      <button data-focus-add>+ 세트</button>
-      <button data-focus-move="1">${idx < q.length - 1 ? '다음 ›' : q.some((x) => !x.s.done) ? '남은 세트 ›' : '마무리 ›'}</button>
-    </div>
-    <button class="link-btn focus-addex" data-focus-addex>다른 운동 추가하기</button>`;
-}
-
-function focusSsHtml(w) {
-  const run = ssRunOf(w);
-  if (run.length < 2) return '';
-  return `<p class="focus-ss">슈퍼세트 · ${run.map((x) => x === w ? `<b>${esc(x.name)}</b>` : esc(x.name)).join(' → ')}</p>`;
-}
-
-function focusRestHtml({ w, i, s }) {
-  // 세트를 완료하고 나서 무게를 내려 이어 했으면(드롭세트) 여기서 바로 붙인다
-  const prev = lastDoneSet();
-  return `
-    <div class="focus-restbox">
-      <span class="focus-label">휴식</span>
-      <div class="focus-rest" id="focusRestTime">${mmss(restLeft())}</div>
-      <div class="focus-nav">
-        <button data-focus-rest="30">+30초</button>
-        <button class="primary" data-focus-rest="skip">바로 시작</button>
-      </div>
-      ${prev && !cardioMode(prev.w) ? `${prev.s.warmup ? '' : rirPickHtml(prev.w, prev.i, prev.s)}
-      ${dropsOf(prev.s).length ? `<div class="set-table focus-drops">${dropRowsHtml(prev.w, prev.i, prev.s)}</div>` : ''}
-      <button class="link-btn focus-drop" data-drop-add="last">↘ 방금 세트에 드롭 추가</button>` : ''}
-      <p class="focus-next">다음 · <b>${esc(w.name)}</b> ${i + 1}세트<br>
-        <span class="muted">${cardioMode(w) ? cardioText(s) : `${Number(s.weight) > 0 ? `${s.weight}kg × ` : ''}${s.reps ?? 0}회`}</span></p>
-    </div>`;
-}
-
-function focusFinishHtml() {
-  const d = day();
-  const sets = d.workouts.reduce((n, w) => n + countedSets(w).length, 0);
-  const vol = Math.round(d.workouts.reduce((v, w) => v + volumeOf(w), 0));
-  const session = (Number(d.sessionMin) || 0) + (sessionOn() ? Math.floor((Date.now() - d.sessionStart) / 60000) : 0);
-  // 시간을 안 쟀으면(지난 기록 정리 등) 세트로 추정한 시간을 쓴다 — "0분"이라고 적으면 틀린 말이 된다
-  const mins = session || Math.round(d.workouts.reduce((m, w) => m + minutesOf(w), 0));
-  // 처음 해 본 운동은 비교할 기록이 없으니 신기록으로 치지 않는다
-  const prs = [...new Set(d.workouts.map((w) => w.name))]
-    .filter((n) => personalBest(n)?.date === currentDate && lastRecord(n));
-  return `
-    <div class="focus-finish">
-      <p class="focus-big" aria-hidden="true">${ic('check-circle')}</p>
-      <h3>오늘 운동 끝!</h3>
-      <div class="focus-tiles">
-        <div class="tile"><span class="muted">세트</span><strong>${sets}</strong></div>
-        <div class="tile"><span class="muted">볼륨</span><strong>${vol.toLocaleString()}<small> kg</small></strong></div>
-        <div class="tile"><span class="muted">시간</span><strong>${mins}<small> 분</small></strong></div>
-        <div class="tile"><span class="muted">소모</span><strong>${dayBurn(currentDate)}<small> kcal</small></strong></div>
-      </div>
-      ${prs.length ? `<p class="tip">신기록: ${prs.map(esc).join(', ')}</p>` : ''}
-      <button class="focus-main primary" data-focus-finish>${sessionOn() ? `${ic('stop')}운동 끝내기` : '닫기'}</button>
-      <div class="focus-nav">
-        <button data-focus-move="-1">‹ 세트 다시 보기</button>
-        <button data-focus-addex>+ 운동 추가</button>
-      </div>
-      <button class="focus-share" data-share-day="${currentDate}">${ic('share')}오운완 카드</button>
-    </div>`;
-}
-
-function focusComplete() {
-  const cur = focusCurrent();
-  if (!cur.w) return;
-  cur.s.done = !cur.s.done;
-  cur.s.doneAt = cur.s.done ? Date.now() : null;
-  if (cur.s.done) {
-    const nx = nextPending(cur.q, cur.idx);
-    focusAt = nx ? { id: nx.w.id, i: nx.i } : null;
-    // 마지막 세트 뒤엔 쉴 이유가 없고, 슈퍼세트는 한 바퀴를 다 돌아야 쉰다
-    if (nx && !ssMoreInRound(cur.w, cur.i)) restAfter(cur.w);
-    else stopRest();
-  }
-  save();
-  render();
-}
-function focusMove(dir) {
-  const cur = focusCurrent();
-  const q = cur.q;
-  if (!q.length) return;
-  const from = cur.idx < 0 ? q.length : cur.idx;   // 다 끝난 화면에서 "이전"이면 마지막 세트
-  const to = Math.max(0, from + dir);
-  // 맨 끝에서 "다음"이면 남은 세트(없으면 마무리 화면)로 — 막다른 길을 만들지 않는다
-  focusAt = to > q.length - 1 ? null : { id: q[to].w.id, i: q[to].i };
-  stopRest();
-  renderFocus();
-}
-// 한 세트를 올리면 보통 남은 세트도 같이 올린다. 뒤에 남은 같은 운동 세트가 같은 값이었으면 따라 바꾼다.
-function setFocusValue(field, val) {
-  const cur = focusCurrent();
-  if (!cur.w) return;
-  const old = cur.s[field];
-  cur.s[field] = val;
-  cur.w.sets.slice(cur.i + 1).forEach((x) => { if (!x.done && x[field] === old) x[field] = val; });
-  focusAt = { id: cur.w.id, i: cur.i };
-  save();
-}
-function focusStep(field, dir) {
-  const cur = focusCurrent();
-  if (!cur.w) return;
-  const next = (Number(cur.s[field]) || 0) + fieldStep(field) * dir;
-  setFocusValue(field, next > 0 ? Math.round(next * 100) / 100 : (field === 'reps' ? 0 : null));
-  render();
-}
-function focusAddSet() {
-  const cur = focusCurrent();
-  const w = cur.w ?? day().workouts.at(-1);
-  if (!w) return;
-  w.sets.push(copySet(w.sets.at(-1) ?? { weight: null, reps: 10 }));
-  focusAt = { id: w.id, i: w.sets.length - 1 };
-  stopRest();
-  save();
-  render();
-}
 
 // 이 기기의 화면 상태. 휴대폰은 다른 앱을 쓰다 오면 탭을 새로 여는 일이 잦아서,
-// 휴식 타이머와 집중 모드를 되살릴 수 있게 따로 적어 둔다. (기록이 아니라서 동기화·백업엔 안 들어간다)
+// 휴식 타이머를 되살릴 수 있게 따로 적어 둔다. (기록이 아니라서 동기화·백업엔 안 들어간다)
 const UI_KEY = 'fitness-log-ui';
 function readUi() {
   try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch { return {}; }   // 깨졌으면 없는 셈 친다
 }
 function saveUi(extra = {}) {
   try {
-    localStorage.setItem(UI_KEY, JSON.stringify({ ...readUi(), focus: focusOn ? currentDate : null, restEndAt, ...extra }));
+    localStorage.setItem(UI_KEY, JSON.stringify({ ...readUi(), restEndAt, ...extra }));
   } catch { /* 저장 공간이 막혀도 앱은 돈다 */ }
 }
 function restoreUi() {
   const ui = readUi();
   const left = Math.ceil((Number(ui.restEndAt) - Date.now()) / 1000);
   if (left > 0) startRest(left);
-  if (ui.focus && ui.focus === currentDate && day().workouts.length) openFocus({ resume: true });
 }
 
 // ---------- 기록 보호 ----------
@@ -4480,14 +4246,14 @@ function dateLabel(date) {
 // 휴대폰은 앱을 닫지 않고 두었다가 다음 날 다시 여는 일이 잦다. 그러면 화면이 어제에 머물러
 // **오늘 운동이 어제 날짜로 들어가고**, "오늘"에만 뜨는 ⏱ 휴식 버튼도 운동을 넣는 순간 사라졌다
 // (사용자: "쉬는 시간 타이머가 없어진 것 같다"). 앱으로 돌아올 때 날이 바뀌었으면 오늘로 옮긴다.
-// 일부러 지난 날짜를 보고 있었으면 그대로 두고, 자정을 넘겨 운동하는 중(운동 시간 재는 중·휴식 중·집중 모드)이면
+// 일부러 지난 날짜를 보고 있었으면 그대로 두고, 자정을 넘겨 운동하는 중(운동 시간 재는 중·휴식 중)이면
 // 이번엔 건너뛰고 다음에 돌아올 때 다시 본다.
 let openedToday = todayStr();
 function followToday() {
   const t = todayStr();
   if (t === openedToday) return;
   if (currentDate !== openedToday) { openedToday = t; return; }   // 다른 날을 보고 있었다
-  if (sessionOn() || restEndAt || focusOn) return;
+  if (sessionOn() || restEndAt) return;
   openedToday = t;
   currentDate = t;
   render();
@@ -5038,7 +4804,6 @@ document.addEventListener('click', (e) => {
 $('#photoView').addEventListener('click', () => { $('#photoView').hidden = true; });
 
 $('#exSheetClose').addEventListener('click', () => closeExSheet());
-$('#focusClose').addEventListener('click', () => closeFocus());
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-safety], [data-safety-snooze]');
   if (!b) return;
@@ -5049,7 +4814,6 @@ document.addEventListener('click', (e) => {
   else if (act === 'persist') protectStorage({ ask: true });
   else if (act === 'install') $('#installBtn').click();
 });
-$('#focusBtn').addEventListener('click', () => openFocus());
 // toggle은 거품이 안 올라와서 잡는 단계(capture)에서 듣는다
 document.addEventListener('toggle', (e) => {
   const id = e.target.dataset?.metaId;
@@ -5057,26 +4821,6 @@ document.addEventListener('toggle', (e) => {
   if (e.target.open) exMetaOpen.add(id);
   else exMetaOpen.delete(id);
 }, true);
-$('#focusSheet').addEventListener('click', (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  const ds = b.dataset;
-  if (ds.focusStep) { const [field, dir] = ds.focusStep.split(':'); focusStep(field, Number(dir)); }
-  else if ('focusDone' in ds) focusComplete();
-  else if (ds.focusMove) focusMove(Number(ds.focusMove));
-  else if ('focusAdd' in ds) focusAddSet();
-  else if (ds.focusRest === 'skip') stopRest();
-  else if (ds.focusRest) { restEndAt += Number(ds.focusRest) * 1000; saveUi(); drawRest(); }
-  else if ('focusFinish' in ds) { if (sessionOn()) toggleSession(); closeFocus(); }
-  else if ('focusAddex' in ds) { closeFocus(); showTab('workouts'); $('#exName').focus(); }
-});
-$('#focusSheet').addEventListener('change', (e) => {
-  const field = e.target.dataset.focusEdit;
-  if (!field) return;
-  const v = e.target.value;
-  setFocusValue(field, v === '' ? (field === 'reps' ? 0 : null) : nonNeg(v));
-  setTimeout(render, 0);          // change는 포커스가 빠지는 도중에 오기도 해서 한 틱 미룬다
-});
 $('#liftDetail').addEventListener('click', () => openExSheet(liftPick));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -5093,7 +4837,6 @@ document.addEventListener('keydown', (e) => {
   else if (layers.at(-1) === 'scan') closeScan();
   else if (layers.at(-1) === 'move') closeMove();
   else if (layers.at(-1) === 'ex') closeExSheet();
-  else if (layers.at(-1) === 'focus') closeFocus();
 });
 // 三 메뉴: 항목을 고르면 메뉴는 닫고 그 창을 연다 (밝기는 바로 바뀌는 게 보이게 메뉴를 그대로 둔다)
 $('#menuBtn').addEventListener('click', openMenu);

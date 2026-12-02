@@ -58,19 +58,4 @@ export default async function (t) {
   t.eq([r.t.kind, r.t.to], ['reps', 18], '맨몸은 여유가 많으면 +3회');
   t.ok(await page.evaluate(() => rirOf({ rir: 'x' }) === null && rirOf({ rir: 7 }) === null && rirOf({ rir: 0 }) === 0), '망가진 값은 없는 것으로');
 
-  // ── 집중 모드 휴식 화면 ──
-  await page.evaluate(() => {
-    delete state.days[shiftDate(todayStr(), -3)];
-    day().workouts = [{ id: 'f', name: '바벨로우', rest: 90, sets: [{ weight: 60, reps: 10, done: false }, { weight: 60, reps: 10, done: false }] }];
-    stopRest(); save(); render(); openFocus();   // 앞에서 세트를 끝내며 켜진 휴식은 끈다
-  });
-  await wait(page, 100);
-  await page.click('[data-focus-done]');
-  await wait(page, 100);
-  t.ok(await page.locator('#focusBody .focus-restbox .rir-pick').isVisible(), '집중 모드 휴식 화면에 "몇 개 더?"');
-  await page.click('#focusBody [data-rir="f:0:3"]');
-  await wait(page, 80);
-  t.eq(await page.evaluate(() => day().workouts[0].sets[0].rir), 3, '휴식 중에 고름');
-  t.ok(await page.locator('#focusBody .focus-restbox').isVisible(), '고른 뒤에도 휴식 화면 그대로');
-  t.noErrors(page);
 }

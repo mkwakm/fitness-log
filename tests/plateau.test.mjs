@@ -28,10 +28,6 @@ export default async function (t) {
   await page.evaluate(() => { day().workouts.push({ id: 'today', name: '벤치프레스', sets: [{ weight: 100, reps: 5, done: false }, { weight: 100, reps: 5, done: false }] }); save(); render(); });
   await openEx(page, 0);
   t.eq(await page.locator('#workoutList .stall').count(), 1, '운동 카드에');
-  await page.evaluate(() => openFocus());
-  await wait(page, 100);
-  t.eq(await page.locator('#focusBody .stall').count(), 1, '집중 모드 첫 세트에');
-  await page.click('#focusClose');
   t.ok((await page.evaluate(() => recordText())).includes('정체 (1RM 3번 연속 제자리): 벤치프레스 (최고 117kg'), '정리 글 요약에 (Claude가 읽게)');
 
   // ── 안 뜨는 경우 ──

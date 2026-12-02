@@ -52,15 +52,12 @@ export default async function (t) {
   await page.click('#workoutForm button[type=submit]');
   await wait(page, 100);
 
-  // ── 집중 모드 ──
-  await page.evaluate(() => { openFocus(); });
+  // 카드의 ±는 거리 0.5km·시간 1분 단위 (무게·횟수와 다르다)
+  await openEx(page, 0);
+  const kmPlus = `[data-step="${await page.evaluate(() => day().workouts[0].id)}:0:km:1"]`;
+  await page.click(kmPlus);
   await wait(page, 100);
-  t.eq(await page.$$eval('#focusBody [data-focus-edit]', (els) => els.map((e) => e.dataset.focusEdit)), ['min', 'km'], '집중 모드도 시간·거리');
-  t.eq(await page.locator('#focusBody .focus-drop, #focusBody .focus-plates').count(), 0, '드롭·원판 없음');
-  await page.click('[data-focus-step="km:1"]');
-  t.eq(await page.evaluate(() => day().workouts[0].sets[0].km), 6.5, '집중 모드 ± 거리 0.5km');
-  await page.click('#focusClose');
-  await wait(page, 100);
+  t.eq(await page.evaluate(() => day().workouts[0].sets[0].km), 6.5, '카드 ± 거리 0.5km');
 
   // ── 달력 · 상세 · 오운완 · 정리 글 ──
   await tab(page, 'history');

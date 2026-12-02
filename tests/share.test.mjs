@@ -73,17 +73,6 @@ export default async function (t) {
   await wait(page, 100);
   t.ok(await page.locator('#shareSheet').isHidden(), 'ESC로 닫힘');
 
-  // ── 집중 모드 마무리 화면에서 ──
-  await tab(page, 'workouts');
-  await page.evaluate(() => { day().workouts.forEach((w) => w.sets.forEach((s) => { s.done = true; })); save(); render(); openFocus(); focusAt = null; renderFocus(); });
-  await wait(page, 100);
-  t.ok(await page.locator('#focusBody [data-share-day]').isVisible(), '집중 모드 마무리 화면에 오운완 카드');
-  await page.click('#focusBody [data-share-day]');
-  await page.waitForFunction(() => !!shareImg.dataset.date);
-  t.ok(await page.evaluate(() => !!document.elementFromPoint(200, 300)?.closest('#shareSheet')), '집중 모드 위에 뜸');
-  await page.keyboard.press('Escape');
-  t.ok(await page.locator('#shareSheet').isHidden() && await page.locator('#focusSheet').isVisible(), '닫으면 집중 모드로 돌아옴');
-
   // ── 운동이 많으면 일부만 + "N개 더", 체크 안 쓰는 지난 날도 ──
   const many = await page.evaluate(() => {
     const d = shiftDate(todayStr(), -10);

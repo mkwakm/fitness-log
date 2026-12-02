@@ -135,14 +135,6 @@ export default async function (t) {
   t.eq(await page.evaluate(() => [day().workouts[0].rest, restFor('스쿼트')]), [150, 150], '카드에서 고치면 그 운동과 다음번 기본값이 바뀜');
   t.eq(await text(page, '[data-rest-now="x"]'), '2:30', '⏱ 버튼도 바뀜');
 
-  // 집중 모드도 그 운동의 휴식
-  await page.evaluate(() => { day().workouts.forEach((w) => w.sets.forEach((s) => { s.done = false; })); save(); render(); });
-  await page.click('#focusBtn');
-  await page.click('#focusSheet [data-focus-done]');
-  t.eq(await left(), 150, '집중 모드도 그 운동의 휴식');
-  await page.evaluate(() => stopRest());
-  await page.click('#focusClose');
-
   // 망가진 값이 와도
   t.eq(await page.evaluate(() => [restOf({ name: '스쿼트', rest: '30' }), restOf({ name: '스쿼트', rest: -5 }), restOf({ name: '없는운동' })]), [150, 150, 90],
     '숫자가 아니거나 음수인 휴식은 무시하고 그 운동의 지난 값·기본값');

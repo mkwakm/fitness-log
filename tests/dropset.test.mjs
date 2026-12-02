@@ -118,33 +118,9 @@ export default async function (t) {
   await page.click('#cp');
   t.eq((await sets())[1].drops?.length, 2, '지난 운동 통째로 불러와도 드롭이 따라옴');
 
-  // ── 집중 모드: 지금 세트에 바로 붙이기 ──
-  await page.evaluate(() => { currentDate = todayStr(); day().workouts = [{ id: 'f', name: '체스트프레스', sets: [{ weight: 40, reps: 10, done: false }, { weight: 40, reps: 10, done: false }] }]; save(); render(); });
-  await page.evaluate(() => stopRest());
-  await page.click('#focusBtn');
-  await page.click('#focusSheet [data-drop-add]');
-  t.eq((await sets())[0].drops, [{ weight: 32.5, reps: 10 }], '집중 모드 "↘ 드롭 추가"는 지금 세트에');
-  t.eq(await page.locator('#focusSheet .set-row.drop').count(), 1, '집중 모드에 드롭 줄이 보임');
-  await page.fill('#focusSheet [data-drop-edit$=":0:0:reps"]', '7');
-  await page.dispatchEvent('#focusSheet [data-drop-edit$=":0:0:reps"]', 'change');
-  await wait(page, 100);
-  t.eq((await sets())[0].drops[0].reps, 7, '집중 모드에서 드롭 횟수 고침');
-  await page.click('#focusSheet [data-focus-done]');
-  await wait(page, 100);
-  t.eq(await page.evaluate(() => volumeOf(day().workouts[0])), 40 * 10 + 32.5 * 7, '완료하면 드롭까지 볼륨에');
-  // 완료하고 나서 드롭을 했으면: 휴식 화면에서 방금 세트에 붙이고, 휴식은 지금부터 다시
-  t.ok(await page.locator('#focusSheet .focus-rest').isVisible(), '세트를 완료하면 휴식 화면');
-  t.eq(await page.locator('#focusSheet .set-row.drop').count(), 1, '휴식 화면에 방금 세트의 드롭이 보임 (바로 고칠 수 있게)');
-  await page.evaluate(() => { restEndAt = Date.now() + 5000; day().workouts[0].sets[0].doneAt = Date.now() - 60000; });
-  await page.click('#focusSheet [data-drop-add="last"]');
-  await wait(page, 100);
-  const after = await page.evaluate(() => ({ drops: day().workouts[0].sets[0].drops, left: restLeft(), fresh: Date.now() - day().workouts[0].sets[0].doneAt < 5000 }));
-  t.eq(after.drops, [{ weight: 32.5, reps: 7 }, { weight: 25, reps: 7 }], '휴식 화면 "방금 세트에 드롭"은 방금 완료한 세트에 이어 붙음');
-  t.ok(after.left > 30 && after.fresh, '드롭을 붙이면 휴식을 지금부터 다시 셈');
-  await page.click('#focusClose');
-
   // ── 망가진 값이 넘어와도 ──
   await page.evaluate(() => {
+    currentDate = todayStr();      // 아래 병합 판정이 오늘 날짜를 본다
     day().workouts = [{ id: 'x', name: '이상한운동', sets: [{ weight: 20, reps: 5, drops: 'x' }, { weight: 20, reps: 5, drops: [null, 3, { weight: -10, reps: 4 }] }] }];
     save(); render();
   });

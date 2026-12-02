@@ -58,27 +58,6 @@ export default async function (t) {
   t.ok(await page.evaluate(() => restLeft() > 0), 'B1까지 끝내면 휴식 시작');
   await page.evaluate(() => stopRest());
 
-  // ── 집중 모드: A1 → B1 → A2 → B2 ──
-  t.eq(await page.evaluate(() => focusQueue().map((x) => `${x.w.id}${x.i + 1}`)), ['a1', 'b1', 'a2', 'b2', 'a3', 'b3'], '집중 모드 순서는 번갈아');
-  await page.click('#focusBtn');
-  t.ok((await text(page, '#focusSheet')).includes('슈퍼세트'), '집중 모드에 슈퍼세트 표시');
-  t.eq(await page.evaluate(() => { const c = focusCurrent(); return `${c.w.id}${c.i + 1}`; }), 'a2', '이미 한 a1·b1 다음은 a2');
-  await page.click('#focusSheet [data-focus-done]');
-  await wait(page, 100);
-  t.eq(await page.evaluate(() => ({ at: `${focusCurrent().w.id}${focusCurrent().i + 1}`, rest: restEndAt })), { at: 'b2', rest: 0 }, 'a2 완료 → 휴식 없이 b2');
-  await page.click('#focusSheet [data-focus-done]');
-  await wait(page, 100);
-  t.ok(await page.evaluate(() => restLeft() > 0), 'b2 완료 → 휴식');
-  t.ok((await text(page, '#focusSheet')).includes('벤치프레스 3세트'), '휴식 뒤 다음은 a3');
-  await page.evaluate(() => stopRest());
-  await page.click('#focusClose');
-
-  // ── 세트 수가 다르면 남는 쪽만 이어서 ──
-  t.eq(await page.evaluate(() => {
-    const d = { workouts: [{ id: 'x', name: 'A', ss: 'h', sets: [{}, {}, {}] }, { id: 'y', name: 'B', ss: 'h', sets: [{}] }, { id: 'z', name: 'C', sets: [{}] }] };
-    return focusQueue(d).map((q) => `${q.w.id}${q.i + 1}`);
-  }), ['x1', 'y1', 'x2', 'x3', 'z1'], '세트 수가 다르면 남는 세트만 이어서, 묶음 아닌 운동은 그 뒤에');
-
   // ── 루틴: 묶음 모양이 따라옴 (표시는 새로) ──
   await page.evaluate(() => { day().workouts.push({ id: 'c', name: '사이드레터럴레이즈', sets: [{ weight: 8, reps: 15, done: false }] }); save(); render(); });
   await page.click('#saveRoutineBtn');
@@ -142,7 +121,6 @@ export default async function (t) {
   t.eq(ws.map((w) => w.name), ['벤치프레스', '바벨로우', '케이블플라이'], '"운동 추가" 한 번에 셋이 순서대로');
   t.ok(ws[0].ss && ws.every((w) => w.ss === ws[0].ss) && ws[0].ss !== 'old', '처음부터 한 묶음 (지난번 표시와는 다른 새 표시)');
   t.eq(ws[1].sets, [[52.5, 8], [52.5, 6]], '두 번째 운동에 적은 값 그대로');
-  t.eq(await page.evaluate(() => focusQueue().map((x) => `${x.w.name[0]}${x.i + 1}`)), ['벤1', '바1', '케1', '벤2', '바2', '케2'], '집중 모드는 바로 번갈아');
   t.eq(await page.evaluate(() => partners.length), 0, '추가하면 폼의 슈퍼세트 칸은 비워짐');
   t.ok(await page.locator('#ssBox').isHidden(), '빈 칸은 숨김');
   // 빈 이름 칸은 무시

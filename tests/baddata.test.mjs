@@ -75,7 +75,7 @@ export default async function (t) {
   await tab(page, 'workouts');
   for (let i = 0; i < 3; i++) await openEx(page, i);
   // 창마다 따로 열고 닫는다 (한 번에 열고 닫으면 history.back()이 늦게 돌아 앱 밖으로 나간다)
-  for (const [open, close] of [['openFocus()', 'closeFocus()'], ['openPlates(60)', 'closePlates()'], ['(openOnboard(), onboardStep = 1, renderOnboard())', 'closeOnboard()']]) {
+  for (const [open, close] of [['openPlates(60)', 'closePlates()'], ['(openOnboard(), onboardStep = 1, renderOnboard())', 'closeOnboard()']]) {
     await page.evaluate(open);
     await wait(page, 200);
     await page.evaluate(close);

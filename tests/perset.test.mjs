@@ -117,14 +117,6 @@ export default async function (t) {
   await page.locator('[data-plan-add]').first().click();
   t.eq(await sets(0), [[60, 12], [70, 10], [80, 8]], '계획에서 추가해도 세트별 무게 (피라미드는 안 올림)');
 
-  // ── 집중 모드: 세트마다 다른 값은 서로 안 따라감 ──
-  await page.evaluate(() => { currentDate = todayStr(); render(); });
-  await page.evaluate(() => { day().workouts[0].sets.forEach((s) => { s.done = false; }); save(); render(); });
-  await page.click('#focusBtn');
-  await page.click('[data-focus-step="weight:1"]');
-  t.eq(await sets(0), [[62.5, 12], [70, 10], [80, 8]], '1세트 무게를 올려도 무게가 다른 2·3세트는 그대로');
-  await page.click('#focusClose');
-
   // ── 휴대폰 화면 ──
   for (const w of [375, 320]) {
     await page.setViewportSize({ width: w, height: 800 });

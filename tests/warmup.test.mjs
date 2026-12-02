@@ -72,17 +72,6 @@ export default async function (t) {
   await page.click('[data-add-set="d"]');
   t.eq(!!(await w0()).sets.at(-1).warmup, false, '+ 세트 추가는 본 세트로');
 
-  // ── 집중 모드 ──
-  await page.evaluate(() => stopRest());
-  await page.click('#focusBtn');
-  t.ok((await text(page, '#focusSheet .focus-set')).startsWith('워밍업'), '집중 모드에 "워밍업"으로 보임');
-  for (let k = 0; k < 10 && (await text(page, '#focusSheet .focus-set')).startsWith('워밍업'); k++) {
-    await page.click('#focusSheet [data-focus-done]');
-    await page.click('#focusSheet [data-focus-rest="skip"]').catch(() => {});
-  }
-  t.ok((await text(page, '#focusSheet .focus-set')).startsWith('1세트'), '워밍업 다음은 "1세트"');
-  await page.click('#focusClose');
-
   // ── 휴대폰 화면 ──
   await page.fill('#exName', '벤치프레스');
   await wait(page, 80);

@@ -72,16 +72,6 @@ export default async function (t) {
   await page.evaluate(() => { day().workouts[0].sets[1].weight = 102.5; save(); render(); });
   t.eq(await text(page, '#workoutList .plate-line'), '102.5kg · 한쪽 20 · 20 (= 100kg)', '설정이 카드에도 (20kg만 있으면 102.5kg은 100kg까지)');
 
-  // ── 집중 모드 ──
-  await page.evaluate(() => { day().workouts[0].sets.forEach((s) => { s.done = false; }); save(); render(); });
-  await page.click('#focusBtn');
-  t.eq(await text(page, '#focusSheet .focus-plates'), '한쪽 20', '집중 모드: 무게 아래 원판');
-  await page.click('#focusSheet .focus-plates');
-  t.eq(await page.evaluate(() => [!$('#plateSheet').hidden, layers.join(',')]), [true, 'focus,plate'], '집중 모드 위에 계산기');
-  await page.keyboard.press('Escape');
-  t.ok(await page.evaluate(() => !$('#focusSheet').hidden), '계산기만 닫히고 집중 모드는 그대로');
-  await page.click('#focusClose');
-
   // ── 워밍업 자동: 카드 ──
   await page.evaluate(() => { day().workouts = [{ id: 's', name: '스쿼트', sets: [{ weight: 100, reps: 5 }, { weight: 100, reps: 5 }] }]; save(); render(); });
   await openEx(page, 0);
