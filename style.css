@@ -621,6 +621,14 @@ body.sheet-open { overflow: hidden; }
 
 /* 집중 모드: 운동하는 동안 세트 하나만 크게 */
 
+/* "지난번" 줄 = 그 운동의 과거로 들어가는 문 (누르면 운동 상세). 글 줄이라 버튼처럼 보이지 않게 두되,
+   › 로 누를 수 있다는 걸 알리고 손가락이 닿을 만큼은 키운다. */
+.hint-log {
+  display: inline-block; min-height: 36px; padding: 6px 0; margin: 0;
+  background: none; border: 0; color: inherit; font: inherit; text-align: left;
+}
+.hint-log:hover, .hint-log:focus-visible { text-decoration: underline; }
+
 /* "지금" 탭: 넣은 운동 한 줄 (카드는 운동 탭에 있다 — 여기선 어디로 갔는지만 알려 준다) */
 .now-added {
   display: flex; align-items: center; gap: 10px; width: calc(100% - 32px); margin: 0 16px 12px;

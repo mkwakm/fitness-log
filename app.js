@@ -2672,7 +2672,7 @@ function pickExercise(name) {
 // 설명을 화면 곳곳에 적어 두면 글 벽이 된다(사용자: "주석 같은 게 많아 정돈이 안 돼 보인다").
 // 설명은 전부 여기 모으고, 화면에는 지금 눌러야 할 것만 남긴다. 기능을 더하면 이 표에 한 줄 적을 것.
 const HELP = [
-  ['운동 기록', `운동은 <b>지금</b> 탭에서 넣어요. 넣으면 <b>운동</b> 탭에 카드로 들어가고, 세트 완료 체크는 거기서 해요.
+  ['운동 기록', `운동은 <b>지금</b> 탭에서 넣어요. 이름을 치면 <b>지난번 기록</b>이 한 줄 뜨고, 그 줄을 누르면 그 운동의 전체 기록(최고 기록·그래프·지난 기록들)이 열려요. 넣으면 <b>운동</b> 탭에 카드로 들어가고, 세트 완료 체크는 거기서 해요.
     여러 종목을 연달아 넣어도 탭이 바뀌지 않고, 폼 아래 한 줄로 오늘 넣은 운동을 보여 줘요(누르면 운동 탭으로).
     <br>운동 이름 칸 옆 <b>목록</b>을 누르면 운동 200여 가지를 부위별로 볼 수 있어요. 내가 한 운동이 위에 오고,
     "사레레"·"렛풀"처럼 줄임말로도 찾을 수 있어요.
@@ -3658,7 +3658,9 @@ function updateExHint() {
   const canon = name ? exCanon(name) : null;
   const same = canon && exKey(canon) !== exKey(name) ? `<span class="muted">= ${esc(canon)}</span><br>` : '';
   $('#exHint').innerHTML = same + (last
-    ? `↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))}` +
+    // "지난번" 줄이 곧 그 운동의 과거다 — 누르면 운동 상세(전체 기록·최고·1RM 그래프)가 열린다.
+    // 이름 칸은 글자를 치는 곳이라 누르는 걸 가로챌 수 없어서, 화면에 버튼을 더 얹지 않고 이 줄을 쓴다.
+    ? `<button type="button" class="link-btn hint-log" data-ex-log="${esc(name)}">↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))} ›</button>` +
       (last.workout.note ? `<br><span class="note-tag">메모</span> ${esc(last.workout.note)}` : '') +
       (tip ? `<br><span class="tip">${overloadText(tip)}</span>` : '') +
       (plateauFor(name, tip) ? `<br><span class="tip stall">${plateauText(plateauFor(name, tip))}</span>` : '')
@@ -4586,6 +4588,8 @@ $('#ssBox').addEventListener('click', (e) => {
   renderPartners();
 });
 $('#exHint').addEventListener('click', (e) => {
+  const log = e.target.closest('[data-ex-log]');
+  if (log) return openExSheet(log.dataset.exLog);
   const b = e.target.closest('[data-ss-suggest]');
   if (!b) return;
   b.dataset.ssSuggest.split('\n').forEach((n) => addPartner(n));

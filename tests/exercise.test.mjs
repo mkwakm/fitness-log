@@ -23,6 +23,22 @@ export default async function (t) {
   await page.fill('#exName', '벤치프레스');
   await wait(page, 80);
   t.ok((await text(page, '#exHint')).includes('메모 와이드그립'), '폼 안내에 지난번 메모가 따라옴');
+
+  // ── "지난번" 줄을 누르면 그 운동의 전체 기록 ──
+  // 이름 칸은 글자를 치는 곳이라 누르는 걸 가로챌 수 없어서, 화면에 버튼을 더 얹지 않고 이 줄을 쓴다.
+  t.ok(await page.locator('#exHint [data-ex-log]').isVisible(), '"지난번" 줄이 누를 수 있는 것으로 보임');
+  await page.click('#exHint [data-ex-log]');
+  t.ok(await page.locator('#exSheet').isVisible(), '누르면 운동 상세가 열림');
+  t.eq(await text(page, '#exSheetTitle'), '벤치프레스', '그 운동의 기록');
+  t.ok((await text(page, '#exSheet')).includes('최고'), '최고 기록까지 들어 있음');
+  await page.click('#exSheetClose');
+  t.ok(await page.locator('#exSheet').isHidden(), '닫힘');
+  await tab(page, 'now');
+  await page.fill('#exName', '처음해보는운동');
+  await wait(page, 80);
+  t.eq(await page.locator('#exHint [data-ex-log]').count(), 0, '처음 하는 운동은 볼 기록이 없으니 안 뜸');
+  await page.fill('#exName', '벤치프레스');
+  await wait(page, 80);
   await tab(page, 'now');
   await page.click('#workoutForm button[type=submit]');
   t.ok((await text(page, '#workoutList')).includes('메모 와이드그립'), '카드의 지난번 줄에도');
