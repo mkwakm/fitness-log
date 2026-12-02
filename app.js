@@ -4861,6 +4861,7 @@ $('#restSec').addEventListener('input', (e) => {
 $('#sessionBtn').addEventListener('click', toggleSession);
 $('#restStop').addEventListener('click', stopRest);
 $('#restFab').addEventListener('click', () => startRest(Number($('#restFab').dataset.sec) || Number(state.profile.restSec) || DEFAULT_PROFILE.restSec));
+const REST_NUDGE_MS = 10 * 1000;   // 사용자: "휴식시간 단위가 30초인데 10초로" (2026-12-02)
 // 이번 휴식만 늘리거나 줄인다 (사용자: "어떤 날은 컨디션이 안 좋아, 그러면 임의로 30초 늘릴 수 있는 거야, 그 세트만").
 // 그 운동의 기본 휴식은 안 건드린다 — 그건 카드 접힘 안의 휴식 고르기로 바꾼다.
 // 남은 시간보다 더 줄이면 지금으로 맞춰 휴식이 끝난다(알림음 = 가라는 신호).
@@ -4870,8 +4871,8 @@ function nudgeRest(ms) {
   saveUi();
   drawRest();
 }
-$('#restPlus').addEventListener('click', () => nudgeRest(30000));
-$('#restMinus').addEventListener('click', () => nudgeRest(-30000));
+$('#restPlus').addEventListener('click', () => nudgeRest(REST_NUDGE_MS));
+$('#restMinus').addEventListener('click', () => nudgeRest(-REST_NUDGE_MS));
 
 $('#mealPhoto').addEventListener('change', async (e) => {
   const file = e.target.files[0];

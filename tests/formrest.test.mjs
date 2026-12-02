@@ -247,12 +247,13 @@ export default async function (t) {
   // 사용자: "어떤 날은 컨디션이 안 좋아, 그러면 임의로 30초 늘릴 수 있는 거야, 그 세트만"
   await page.evaluate(() => startRest(90));
   await page.click('#restPlus');
-  t.ok(Math.abs((await left()) - 120) <= 1, '+30초면 이번 휴식이 120초');
+  t.ok(Math.abs((await left()) - 100) <= 1, '+10초면 이번 휴식이 100초 (단위는 10초 — 사용자 요구)');
   await page.click('#restMinus');
   await page.click('#restMinus');
-  t.ok(Math.abs((await left()) - 60) <= 1, '−30초 두 번이면 60초 (빼기도 된다)');
+  t.ok(Math.abs((await left()) - 80) <= 1, '−10초 두 번이면 80초 (빼기도 된다)');
+  t.eq(await page.textContent('#restMinus'), '−10초', '버튼 글자도 10초');
   t.eq(await page.evaluate(() => restOf(findWorkout('cur'))), 60, '±30초는 그 운동의 기본 휴식을 안 바꾼다 (다음 세트는 원래 값)');
-  await page.evaluate(() => { restEndAt = Date.now() + 10000; drawRest(); });
+  await page.evaluate(() => { restEndAt = Date.now() + 5000; drawRest(); });
   await page.click('#restMinus');
   t.eq(await left(), 0, '남은 시간보다 더 줄이면 휴식이 끝난다 (음수로 안 간다)');
   await page.evaluate(() => stopRest());
