@@ -624,10 +624,13 @@ body.sheet-open { overflow: hidden; }
 /* "지난번" 줄 = 그 운동의 과거로 들어가는 문 (누르면 운동 상세). 글 줄이라 버튼처럼 보이지 않게 두되,
    › 로 누를 수 있다는 걸 알리고 손가락이 닿을 만큼은 키운다. */
 .hint-log {
-  display: inline-block; min-height: 36px; padding: 6px 0; margin: 0;
-  background: none; border: 0; color: inherit; font: inherit; text-align: left;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; min-height: 44px; padding: 8px 12px; margin: 2px 0 6px;
+  background: var(--card-2); border: 1px solid var(--line); border-radius: var(--r);
+  color: inherit; font: inherit; text-align: left;
 }
-.hint-log:hover, .hint-log:focus-visible { text-decoration: underline; }
+.hint-log span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hint-log em { flex: 0 0 auto; font-style: normal; font-weight: 700; color: var(--accent); }
 
 /* "지금" 탭: 넣은 운동 한 줄 (카드는 운동 탭에 있다 — 여기선 어디로 갔는지만 알려 준다) */
 .now-added {

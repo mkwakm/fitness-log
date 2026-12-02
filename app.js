@@ -3660,7 +3660,7 @@ function updateExHint() {
   $('#exHint').innerHTML = same + (last
     // "지난번" 줄이 곧 그 운동의 과거다 — 누르면 운동 상세(전체 기록·최고·1RM 그래프)가 열린다.
     // 이름 칸은 글자를 치는 곳이라 누르는 걸 가로챌 수 없어서, 화면에 버튼을 더 얹지 않고 이 줄을 쓴다.
-    ? `<button type="button" class="link-btn hint-log" data-ex-log="${esc(name)}">↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))} ›</button>` +
+    ? `<button type="button" class="hint-log" data-ex-log="${esc(name)}"><span>↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))}</span><em>기록 ›</em></button>` +
       (last.workout.note ? `<br><span class="note-tag">메모</span> ${esc(last.workout.note)}` : '') +
       (tip ? `<br><span class="tip">${overloadText(tip)}</span>` : '') +
       (plateauFor(name, tip) ? `<br><span class="tip stall">${plateauText(plateauFor(name, tip))}</span>` : '')
