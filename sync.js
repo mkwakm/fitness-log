@@ -295,6 +295,9 @@ function disconnectGist() {
 const DRIVE_AFTER_EDIT_MS = 30 * 1000;
 const DRIVE_URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
 const DRIVE_BEACON_MAX = 60000;          // keepalive 요청은 64KB를 넘으면 브라우저가 거절한다
+// 시간 제한이 없으면 주소가 죽었을 때 요청이 안 끝나고, driving 플래그가 잠겨 **다음 저장이 전부 막힌다**
+// (휴대폰에서 "저장 중…"이 멈춘 채로 있었다). 배포를 다시 해서 /exec 주소가 바뀌면 흔히 이렇게 된다.
+let DRIVE_TIMEOUT_MS = 20 * 1000;   // 테스트가 줄여서 쓴다
 let driveTimer = null;
 let driving = false;
 let driveAgain = false;
@@ -328,6 +331,8 @@ async function drivePush({ quiet = false, force = false, leaving = false } = {})
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body,
       keepalive: leaving && new Blob([body]).size < DRIVE_BEACON_MAX,
+      // 앱을 닫는 순간의 keepalive 요청은 중간에 끊으면 안 된다 (끊으면 그 저장이 날아간다)
+      signal: !leaving && typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(DRIVE_TIMEOUT_MS) : undefined,
     });
     let out;
     try {
@@ -348,8 +353,8 @@ async function drivePush({ quiet = false, force = false, leaving = false } = {})
     if (typeof renderSafety === 'function') renderSafety();   // 이 기기 밖 사본이 생겼다 (백업 알림)
     return true;
   } catch (err) {
-    // fetch 자체가 실패하면 TypeError (인터넷이 없거나, 주소가 틀려 구글 로그인 화면으로 넘어간 경우)
-    driveError = err instanceof TypeError ? '드라이브에 연결하지 못했어요. 인터넷과 웹 앱 주소·배포 설정을 확인해 주세요.' : err.message;
+    // 왜 안 됐는지를 갈라서 말한다 — "연결 실패" 한 마디로는 인터넷 문제인지 주소 문제인지 알 수가 없다
+    driveError = driveFailText(err);
     if (quiet) renderSync(); else toastSync(`${driveError}`);
     return false;
   } finally {
@@ -431,6 +436,21 @@ async function copyDriveScript() {
     toastSync('복사하지 못했어요. GitHub 저장소의 tools/drive-apps-script.gs를 열어 복사해 주세요.');
   }
 }
+// fetch 자체가 실패하면 TypeError (인터넷이 없거나, 주소가 틀려 구글 로그인 화면으로 넘어간 경우).
+// 시간 제한에 걸리면 TimeoutError — 보통 **배포를 새로 해서 /exec 주소가 바뀐** 경우다.
+function driveFailText(err) {
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+    return '드라이브가 20초 안에 답하지 않았어요. 스크립트를 다시 배포했다면 웹 앱 주소가 바뀌었을 수 있어요 — 다시 연결해 주세요.';
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return '인터넷이 끊겨 있어요. 연결되면 다시 저장할게요.';
+  }
+  if (err instanceof TypeError) {
+    return '드라이브에 연결하지 못했어요. 웹 앱 주소가 맞는지, 배포 설정이 "액세스: 모든 사용자"인지 확인해 주세요.';
+  }
+  return err?.message || '드라이브에 저장하지 못했어요.';
+}
+
 function setDriveBusy(on) {
   const btn = document.querySelector('#drivePushBtn');
   if (btn) { btn.disabled = on; btn.textContent = on ? '저장 중…' : '지금 저장'; }

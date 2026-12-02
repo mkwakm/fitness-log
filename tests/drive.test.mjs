@@ -74,6 +74,7 @@ export default async function (t) {
     const p = await t.open({ dialog: (d) => (d.type() === 'prompt' ? d.accept(answers.shift() ?? '') : d.accept()) });
     await p.route('https://script.google.com/**', async (route) => {
       if (server.mode === 'down') return route.abort('internetdisconnected');
+      if (server.mode === 'hang') return new Promise(() => {});      // 영영 답이 없는 주소 (죽은 배포)
       const headers = { 'access-control-allow-origin': '*' };
       if (server.mode === 'html') return route.fulfill({ status: 200, contentType: 'text/html', headers, body: '<html>로그인</html>' });
       const req = route.request();
@@ -180,6 +181,21 @@ export default async function (t) {
   await wait(A, 400);
   t.eq(posts(), before + 1, '인터넷이 돌아오면 다시 보냄');
   t.ok((await status(A)).includes('마지막 저장') && server.text.includes('오프라인'), '밀렸던 내용이 들어감');
+
+  // 주소가 죽어 답이 영영 안 오는 경우 — 시간 제한이 없으면 "저장 중…"이 멈춘 채 다음 저장이 전부 막혔다
+  // (휴대폰에서 실제로 났다). 배포를 다시 해서 /exec 주소가 바뀌면 흔히 이렇게 된다.
+  server.mode = 'hang';
+  await A.evaluate(() => { DRIVE_TIMEOUT_MS = 400; day().note = '멈춤'; save(); });
+  await A.click('#drivePushBtn');
+  await wait(A, 1200);
+  t.ok(await A.locator('#drivePushBtn').isEnabled(), '답이 없어도 버튼이 풀린다 ("저장 중…"에서 안 멈춘다)');
+  t.eq(await A.textContent('#drivePushBtn'), '지금 저장', '버튼 글자도 돌아온다');
+  t.eq(await A.evaluate(() => driving), false, '다음 저장을 막는 잠금이 풀린다');
+  t.ok((await status(A)).includes('20초 안에 답하지 않았어요'), '주소가 바뀌었을 수 있다고 알려 준다');
+  server.mode = 'ok';
+  await A.click('#drivePushBtn');
+  await wait(A, 400);
+  t.ok((await status(A)).includes('마지막 저장'), '주소가 살아나면 다시 저장된다 (잠긴 채로 안 남는다)');
 
   server.mode = 'html';
   await A.click('#drivePushBtn');
