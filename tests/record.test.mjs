@@ -166,7 +166,7 @@ export default async function (t) {
   const left = await page.evaluate(() => { startRest(90); restEndAt = Date.now() + 5000; return restLeft(); });
   t.ok(left <= 5 && left >= 4, `남은 시간은 끝나는 시각에서 계산 (${left}초)`);
   await page.click('#restPlus');
-  t.ok(await page.evaluate(() => restLeft()) >= 33, '+30초');
+  t.ok(await page.evaluate(() => restLeft()) >= 13, '+10초 (단위는 10초)');
   await page.click('#restStop');
   t.ok(await page.locator('#restBar').isHidden(), '정지하면 바가 사라짐');
 
