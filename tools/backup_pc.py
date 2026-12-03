@@ -3,13 +3,14 @@
 이 PC를 못 쓰게 되기 전에 한 번 돌려서 나온 zip을 USB·외장 하드에 옮겨 둔다.
 앱 자체와 코드는 GitHub에 있으므로 여기 안 넣는다.
 
-    py -3.12 tools/backup_pc.py              # 바탕화면에 fitness-log-backup-날짜.zip
+    py -3.12 tools/backup_pc.py              # 홈 폴더(C:\\Users\\이름)에 fitness-log-backup-날짜.zip
     py -3.12 tools/backup_pc.py --dry-run    # 무엇이 들어가는지 크기만 본다 (zip은 안 만든다)
     py -3.12 tools/backup_pc.py --min        # 다시 못 구하는 것·몇 시간짜리 계산만 (0.5GB쯤)
     py -3.12 tools/backup_pc.py --out E:\\    # USB에 바로
 
 넣지 않는 것: 받다 남은 tar·zip(수십 GB, 다시 받으면 된다), 합성 식판 벤치마크(trays-synth — make_trays.py bench로 다시 만든다).
 AI Hub 데이터는 재배포·국외 반출 금지다. 이 zip은 내 USB·외장 하드에만 두고 GitHub·공유 폴더에 올리지 말 것.
+그래서 OneDrive·구글 드라이브·Dropbox처럼 저절로 올라가는 폴더에는 만들지 않는다(윈도우 바탕화면은 OneDrive에 묶여 있는 일이 많다).
 표준 라이브러리만 쓴다.
 """
 import argparse
@@ -71,6 +72,19 @@ def aihub_files(src, minimal):
             else:
                 keep.append(('aihub/' + rel, path, size))
     return keep, left_out
+
+
+# 저절로 클라우드에 올라가는 폴더 — 여기 만들면 AI Hub 데이터가 밖으로 나간다
+CLOUD_MARKS = ('onedrive', 'google drive', 'googledrive', '내 드라이브', 'my drive', 'dropbox', 'icloud')
+
+
+def in_cloud_folder(path):
+    p = os.path.abspath(path).lower()
+    for k in ('OneDrive', 'OneDriveConsumer', 'OneDriveCommercial'):
+        e = os.environ.get(k)
+        if e and (p + os.sep).startswith(os.path.abspath(e).lower() + os.sep):
+            return True
+    return any(m in part for part in re.split(r'[\\/]+', p) for m in CLOUD_MARKS)
 
 
 def record_dirs():
@@ -139,7 +153,7 @@ AI Hub 데이터(「한국 이미지(음식)」「음식 이미지 및 영양정
 
 def main():
     ap = argparse.ArgumentParser(description='PC에만 있는 학습 데이터·기록을 zip 하나로')
-    ap.add_argument('--out', default=None, help='zip을 둘 폴더 (기본: 바탕화면, 없으면 홈)')
+    ap.add_argument('--out', default=None, help='zip을 둘 폴더 (기본: 홈 폴더). USB면 E:\\처럼')
     ap.add_argument('--min', action='store_true', help='다시 못 구하는 것과 벡터만 (0.5GB쯤)')
     ap.add_argument('--dry-run', action='store_true', help='무엇이 들어가는지만 보여 주고 zip은 안 만든다')
     ap.add_argument('--src', default=AIHUB, help=argparse.SUPPRESS)              # 테스트용
@@ -186,7 +200,11 @@ def main():
         print('\n(--dry-run이라 zip은 안 만들었어요)')
         return 0
 
-    out_dir = a.out or next((p for p in record_dirs() if os.path.basename(p) in ('Desktop', '바탕 화면')), os.path.expanduser('~'))
+    out_dir = a.out or os.path.expanduser('~')
+    if in_cloud_folder(out_dir):
+        print(f'! {out_dir}는 클라우드(OneDrive·구글 드라이브 등)에 저절로 올라가는 폴더예요 — AI Hub 데이터는 국외 반출·재배포 금지라 여기엔 안 만들어요.')
+        print('  USB(--out E:\\)나 이 PC의 일반 폴더(--out C:\\backup)를 고르세요.')
+        return 1
     os.makedirs(out_dir, exist_ok=True)
     try:
         inside = os.path.commonpath([os.path.abspath(out_dir), ROOT]) == ROOT
