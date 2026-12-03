@@ -1,0 +1,155 @@
+// 맨몸 운동 볼륨(BW_LOAD)과 어시스트 기구.
+//  · 맨몸 운동은 볼륨에 "체중 × 비율"을 더한다 — 비율은 힘판 실측·원 논문 계산값이라 바뀌면 지난 기록이 달라진다.
+//  · 최고 기록·1RM·정체 감지는 **안 쓴다**(맨몸의 PR은 횟수로).
+//  · 어시스트는 적은 무게를 체중에서 뺀다 — 볼륨뿐 아니라 과부하·워밍업·드롭의 방향이 전부 뒤집힌다.
+import { tab, text, wait, ago, openEx, addWorkout } from './lib.mjs';
+
+export default async function (t) {
+  const page = await t.open();
+  const ev = (fn, ...a) => page.evaluate(fn, ...a);
+
+  // ── 비율표: 근거가 있는 값만, 근거 없는 운동은 0 ──
+  // (값이 바뀌면 지난 기록의 볼륨·부위별 그래프·주간 목표가 달라진다 — 논문 근거 없이 고치지 말 것)
+  t.eq(await ev(() => ['풀업', '턱걸이', '친업', '딥스', '어시스트풀업', '어시스트딥스', '핸드스탠드푸시업',
+    '피스톨스쿼트', '스텝업', '스플릿스쿼트', '불가리안스쿼트', '워킹런지', '맨몸스쿼트', '에어스쿼트',
+    '디클라인푸시업', '푸시업', '팔굽혀펴기', '와이드푸시업', '인버티드로우', '인클라인푸시업', '니푸시업'].map(bwRatio)),
+    [1, 1, 1, 1, 1, 1, 1, 0.885, 0.885, 0.85, 0.85, 0.85, 0.77, 0.77, 0.7, 0.64, 0.64, 0.64, 0.61, 0.55, 0.49],
+    '비율표 값 (다른 이름으로 적어도 같은 비율)');
+  t.eq(await ev(() => ['크런치', '싯업', '레그레이즈', '플랭크', '스쿼트', '바벨스쿼트', '데드리프트', '런지',
+    '카프레이즈', '파이크푸시업', '벤치딥스', '시시스쿼트', '글루트브릿지', '월싯', '벤치프레스'].map(bwRatio)),
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    '코어(비율이 성립 안 함)·바벨(이미 볼륨이 있음)·근거 없는 운동은 0');
+  t.eq(await ev(() => [...BW_LOAD.keys()].filter((k) => !EX_INFO.has(k))), [], '비율표의 모든 키가 운동 목록에 있음');
+  t.eq(await ev(() => ['어시스트풀업', '어시스티드풀업', '풀업머신', '어시스트딥스', '어시스티드딥스', '풀업', '딥스', '벤치프레스'].map(isAssist)),
+    [true, true, true, true, true, false, false, false],
+    "보조 판별 ('어시스트'로 찾으면 '어시스티드'가 안 걸린다 — 티 ≠ 트)");
+
+  // ── 볼륨: 체중 × 비율 ──
+  await ev((d) => {
+    state.days[d] = { meals: [], note: '', weight: 80, workouts: [
+      { id: 'a', name: '풀업', sets: [{ weight: null, reps: 10, done: true }, { weight: null, reps: 8, done: true }] },
+      { id: 'b', name: '푸시업', sets: [{ weight: null, reps: 20, done: true }] },
+      { id: 'c', name: '크런치', sets: [{ weight: null, reps: 30, done: true }] },
+    ] };
+    currentDate = d; save(); render();
+  }, ago(1));
+  const vols = await ev((d) => state.days[d].workouts.map((w) => volumeOf(w, d)), ago(1));
+  t.eq(vols, [1440, 1024, 0], '풀업 1,440kg(80×18) · 푸시업 1,024kg(80×0.64×20) · 크런치는 0 (비율 없음)');
+  t.eq(await ev((d) => volumeOf(state.days[d].workouts[0], d), ago(1)), 1440, '풀업 10+8회 × 체중 80kg');
+
+  // 디핑벨트·조끼는 더한다
+  await ev((d) => { state.days[d].workouts[0].sets[0].weight = 10; save(); }, ago(1));
+  t.eq(await ev((d) => volumeOf(state.days[d].workouts[0], d), ago(1)), 1540, '적은 무게는 체중에 더한다 (디핑벨트)');
+  await ev((d) => { state.days[d].workouts[0].sets[0].weight = null; save(); }, ago(1));
+
+  // ── 과거 볼륨은 그때 체중으로 (소모 칼로리와 같은 규칙) ──
+  await ev(([old, recent]) => {
+    state.days[old] = { meals: [], note: '', weight: 60,
+      workouts: [{ id: 'z', name: '풀업', sets: [{ weight: null, reps: 10, done: true }] }] };
+    state.days[recent].weight = 80;
+    save();
+  }, [ago(100), ago(1)]);
+  t.eq(await ev((old) => volumeOf(state.days[old].workouts[0], old), ago(100)), 600, '100일 전 볼륨은 그때 체중 60kg으로');
+  t.eq(await ev(() => bwBase('풀업', todayStr())), 80, '체중을 안 적은 날은 그 전 마지막 체중으로 센다');
+
+  // 체중을 한 번도 안 적으면 소모 칼로리와 같은 기본값(70kg)
+  const p2 = await t.open();
+  await p2.evaluate(() => { currentDate = todayStr(); });
+  t.eq(await p2.evaluate(() => bwBase('풀업')), 70, '체중을 안 적었으면 기본 70kg (소모 칼로리와 같은 규칙)');
+
+  // ── PR·1RM·정체는 체중을 안 쓴다 (맨몸은 횟수로) ──
+  t.eq(await ev(() => { const pb = personalBest('풀업'); return [pb.reps, pb.weight, pb.rm]; }), [10, 0, 0],
+    '맨몸 풀업의 최고 기록은 횟수 (체중이 1RM으로 들어가지 않는다)');
+  t.eq(await ev(() => liftHistory('풀업').length), 0, '맨몸 운동은 1RM 그래프에 안 나온다');
+  t.eq(await ev(() => plateauTip('풀업')), null, '정체 감지도 맨몸은 안 본다');
+
+  // ── 운동 상세: 맨몸은 body 모드 그대로 (볼륨이 생겨도 "최고 1RM 0kg"이 뜨면 안 된다) ──
+  t.eq(await ev(() => exSheetMode('풀업', exerciseLog('풀업'))), 'body', '맨몸 풀업은 body 모드');
+  t.eq(await ev(() => exSheetMode('벤치프레스', [{ date: todayStr(), w: { name: '벤치프레스', sets: [{ weight: 80, reps: 5, done: true }] } }])), 'lift',
+    '무게를 적은 운동은 lift 모드');
+  await ev(() => openExSheet('풀업'));
+  await wait(page, 80);
+  const sheet = await text(page, '#exSheetBody');
+  t.ok(sheet.includes('최고 횟수'), '머리 숫자는 최고 횟수');
+  t.ok(sheet.includes('총 볼륨'), '맨몸 운동 상세 타일에 총 볼륨이 보임 (이 기능으로 생긴 숫자)');
+  await ev(() => closeExSheet());
+
+  // ── 요약·달력에 들어간다 ──
+  await ev((d) => { currentDate = d; render(); }, ago(1));
+  t.ok((await text(page, '#workoutSummary')).includes('볼륨'), '운동 탭 요약에 볼륨이 나온다 (예전엔 맨몸만 한 날 0이라 안 떴다)');
+  t.ok(await ev((d) => partVolumeBuckets('등', 7, d).some((b) => b.value > 0), ago(1)),
+    '부위별 볼륨 그래프에 맨몸 등 운동이 들어간다 (주간 목표가 작동하게)');
+
+  // ── 어시스트: 핀 무게를 체중에서 뺀다 ──
+  await ev((d) => {
+    state.days[d].workouts = [{ id: 'm', name: '어시스트풀업', sets: [{ weight: 30, reps: 10, done: true }] }];
+    save(); render();
+  }, ago(1));
+  t.eq(await ev((d) => volumeOf(state.days[d].workouts[0], d), ago(1)), 500, '보조 30kg → (80 − 30) × 10 = 500kg');
+  await ev((d) => { state.days[d].workouts[0].sets[0].weight = 20; save(); }, ago(1));
+  t.eq(await ev((d) => volumeOf(state.days[d].workouts[0], d), ago(1)), 600, '보조를 20kg으로 줄이면 볼륨이 오른다 (실력이 늘면 숫자가 오른다)');
+  await ev((d) => { state.days[d].workouts[0].sets[0].weight = 200; save(); }, ago(1));
+  t.eq(await ev((d) => volumeOf(state.days[d].workouts[0], d), ago(1)), 0, '보조가 체중보다 커도 음수가 되지 않는다');
+  // 볼륨은 kg 단위로 반올림한다 (체중 × 비율은 51.2kg 같은 값 — 요약에 "5,145.6 kg"이 뜨면 안 된다)
+  t.eq(await ev(() => Number.isInteger(volumeOf({ name: '푸시업', sets: [{ weight: null, reps: 7, done: true }] }, todayStr()))), true,
+    '볼륨은 늘 정수 kg');
+  t.eq(await ev(() => loadOf('어시스트풀업', null, todayStr())), 80, '보조를 비우면 맨몸 = 체중 전체');
+
+  // ── 어시스트의 방향: 과부하 제안은 보조를 "줄여" ──
+  await ev(([d1, d2]) => {
+    state.days = {};
+    state.days[d1] = { meals: [], note: '', weight: 80, workouts: [{ id: 'm', name: '어시스트풀업',
+      sets: [{ weight: 30, reps: 8, done: true }, { weight: 30, reps: 8, done: true }, { weight: 30, reps: 9, done: true }] }] };
+    state.days[d2] = { meals: [], note: '', weight: 80, workouts: [{ id: 'p', name: '풀업',
+      sets: [{ weight: 10, reps: 8, done: true }, { weight: 10, reps: 8, done: true }] }] };
+    currentDate = todayStr(); save(); render();
+  }, [ago(3), ago(2)]);
+  const at = await ev(() => overloadTip('어시스트풀업'));
+  t.eq([at?.kind, at?.from, at?.to, !!at?.assist], ['weight', 30, 27.5, true], '보조는 핀을 −2.5kg (내리는 것이 올리는 것)');
+  t.ok((await ev((x) => overloadText(x), at)).includes('보조를 27.5kg로 줄여'), '제안 문구도 "줄여" (올리라고 하면 더 쉽게 하라는 말이 된다)');
+  const nt = await ev(() => overloadTip('풀업'));
+  t.eq([nt?.from, nt?.to, !!nt?.assist], [10, 12.5, false], '보조가 아닌 운동은 그대로 올린다');
+  t.eq(await ev(() => setsLikeLast('어시스트풀업', 3, null, { progress: true }).map((s) => s.weight)), [27.5, 27.5, 27.5],
+    '지난번대로 채울 때도 보조를 줄여 둔다');
+  t.eq(await ev(() => setsLikeLast('풀업', 2, null, { progress: true }).map((s) => s.weight)), [12.5, 12.5], '풀업은 올린다');
+  // 보조 0에서 더 내릴 곳은 없다 → 횟수를 올리라고 한다
+  await ev((d) => { state.days[d].workouts[0].sets.forEach((s) => { s.weight = 0; }); save(); }, ago(3));
+  t.eq(await ev(() => overloadTip('어시스트풀업')?.kind), 'reps', '보조 0(맨몸)이면 횟수를 올리라고 한다');
+  await ev((d) => { state.days[d].workouts[0].sets.forEach((s) => { s.weight = 2.5; }); save(); }, ago(3));
+  t.eq(await ev(() => overloadTip('어시스트풀업')?.to), 0, '보조가 한 단위 이하면 "보조 없이"(0)');
+  t.ok((await ev(() => overloadText(overloadTip('어시스트풀업')))).includes('보조 없이'), '0일 때 문구');
+
+  // ── 어시스트의 방향: 워밍업·드롭도 핀을 더 꽂는 쪽 ──
+  t.eq(await ev(() => warmupRamp('어시스트풀업', 20).map((s) => [s.weight, s.reps])), [[50, 10], [35, 5]],
+    '워밍업 자동: 부하 50%·75% → 핀 50kg·35kg (핀이 줄어들며 무거워진다)');
+  t.eq(await ev(() => warmupRamp('풀업', 20).map((s) => s.weight)), [10, 15], '보조가 아니면 무게가 늘어나는 그대로');
+  t.eq(await ev(() => warmupRamp('어시스트풀업', 0).map((s) => s.weight)), [40, 20],
+    '보조 기구는 핀 0(맨몸)에서도 워밍업을 짠다');
+  t.eq(await ev(() => nextDrop({ weight: 20, reps: 8 }, '어시스트풀업')), { weight: 32.5, reps: 8 },
+    '드롭: 부하의 80% → 핀을 20 → 32.5kg로 올린다 (가벼워진다)');
+  t.eq(await ev(() => nextDrop({ weight: 100, reps: 8 }, '벤치프레스').weight), 80, '보조가 아니면 무게의 80%');
+  t.eq(await ev(() => nextWarmup({ name: '어시스트풀업', sets: [{ weight: 20, reps: 8 }] }).weight), 50,
+    '+ 워밍업: 부하의 절반 → 핀 (80+20)/2 = 50kg');
+
+  // ── 화면: 근거 한 줄과 "보조" placeholder ──
+  await tab(page, 'now');
+  await page.fill('#exName', '푸시업');
+  await wait(page, 120);
+  t.ok((await text(page, '#exHint')).includes('64%'), '폼 안내에 체중 비율 한 줄 (그때그때 달라지는 값)');
+  t.eq(await page.getAttribute('[data-ps="0:weight"]', 'placeholder'), '맨몸', '보통 운동은 "맨몸"');
+  await page.fill('#exName', '어시스트풀업');
+  await wait(page, 120);
+  const hint = await text(page, '#exHint');
+  t.ok(hint.includes('보조 무게') && hint.includes('빼서'), '보조 기구는 적는 법을 알려 준다');
+  t.eq(await page.getAttribute('[data-ps="0:weight"]', 'placeholder'), '보조', '보조 기구는 칸 placeholder가 "보조"');
+  t.ok(await ev(() => HELP.some(([, body]) => body.includes('체중의 일정 비율') && body.includes('어시스트'))),
+    '안내는 도움말에 있다 (화면에 설명을 적지 않는다)');
+
+  // ── 끝에서 끝까지: 폼으로 넣은 맨몸 운동이 카드 볼륨에 보인다 ──
+  const p3 = await t.open();
+  await p3.evaluate(() => { state.days[todayStr()] = state.days[todayStr()] || { meals: [], note: '', workouts: [] };
+    state.days[todayStr()].weight = 70; save(); render(); });
+  await addWorkout(p3, '푸시업', { sets: 2, weight: null, reps: 20 });
+  await openEx(p3, 0);
+  t.ok((await p3.textContent('#workoutList')).includes('1,792'), '카드 통계에 볼륨 1,792kg (70 × 0.64 × 40)');
+}

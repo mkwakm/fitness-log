@@ -87,10 +87,11 @@ function rpDayTop(ws) {
 function rpWindow(today, from, to) {   // today 기준 from~to일 전 (to 포함 안 함)
   let days = 0, sets = 0, vol = 0;
   for (let i = from; i < to; i++) {
-    const d = state.days[shiftDate(today, -i)];
+    const date = shiftDate(today, -i);
+    const d = state.days[date];
     if (!d?.workouts?.length) continue;
     days += 1;
-    d.workouts.forEach((w) => { sets += countedSets(w).length; vol += volumeOf(w); });
+    d.workouts.forEach((w) => { sets += countedSets(w).length; vol += volumeOf(w, date); });
   }
   return { days, sets, vol };
 }
@@ -171,7 +172,7 @@ function rpDay(date, ex) {
   const out = [];
   const ws = d.workouts;
   const sets = ws.reduce((n, w) => n + countedSets(w).length, 0);
-  const vol = ws.reduce((n, w) => n + volumeOf(w), 0);
+  const vol = ws.reduce((n, w) => n + volumeOf(w, date), 0);
   const head = [rpDate(date)];
   if (ws.length) head.push(dayParts(d).map(partLabel).join('·'), `${sets}세트`, ...(vol ? [`볼륨 ${rpNum(vol)}kg`] : []));
   if (d.split) head.push(`분할 ${d.split}`);
@@ -183,7 +184,7 @@ function rpDay(date, ex) {
     const tag = run.length > 1 ? ` (슈퍼세트 ${String.fromCharCode(65 + ssNo++)})` : '';
     for (const w of run) {
       const checks = w.sets.some((s) => s.done);
-      const v = volumeOf(w);
+      const v = volumeOf(w, date);
       const rec = ex.get(metKey(w.name))?.records.has(date) ? ' · 신기록' : '';
       out.push(`- ${w.name} [${partOf(w.name)}]${tag}: ${w.sets.map((s) => rpSet(s, checks)).join(', ') || '세트 없음'}` +
         `${v ? ` · ${rpNum(v)}kg` : ''}${Number(w.minutes) > 0 ? ` · ${w.minutes}분` : ''}${rec}`);

@@ -502,10 +502,13 @@ function resetMealForm() {
 function bodyWeight(date = currentDate) {
   const own = Number(state.days[date]?.weight);
   if (own > 0) return own;
-  const past = Object.keys(state.days)
-    .filter((d) => d <= date && Number(state.days[d].weight) > 0)
-    .sort().reverse()[0];
-  if (past) return Number(state.days[past].weight);
+  // 맨몸 운동 볼륨(volumeOf)이 운동마다 이걸 부른다. 2년치에서 날짜를 정렬하면 그만큼 느려져서
+  // 배열을 만들지 않고 한 번만 훑어 "보고 있는 날 이전의 마지막 체중"을 찾는다.
+  let last = '', kg = 0;
+  for (const d in state.days) {
+    if (d <= date && d > last && Number(state.days[d].weight) > 0) { last = d; kg = Number(state.days[d].weight); }
+  }
+  if (kg > 0) return kg;
   const fallback = Number(state.profile?.weight);
   return fallback > 0 ? fallback : DEFAULT_WEIGHT;
 }
@@ -610,10 +613,15 @@ function doneCount(w) {
 // 워밍업 다음 무게: 첫 본 세트의 절반(무게 단위로), 이미 워밍업이 있으면 그것과 본 세트의 가운데
 function nextWarmup(w) {
   const step = Number(state.profile.weightStep) || 2.5;
+  const snap = (x) => Math.round(Math.round(x / step) * step * 100) / 100;
   const work = Number(workSets(w)[0]?.weight) || 0;
   const prev = Number(w.sets.filter((s) => s.warmup).at(-1)?.weight) || 0;
+  // 보조 기구는 핀을 더 꽂는 쪽이 가볍다. 핀 0(맨몸)에서도 워밍업을 짤 수 있다.
+  if (isAssist(w.name) && bwBase(w.name)) {
+    return { weight: prev ? snap((prev + work) / 2) : scaleLoad(w.name, work, 0.5), reps: 10, done: false, warmup: true };
+  }
   const raw = prev ? (prev + work) / 2 : work * 0.5;
-  return { weight: work > 0 ? Math.max(step, Math.round(Math.round(raw / step) * step * 100) / 100) : null, reps: 10, done: false, warmup: true };
+  return { weight: work > 0 ? Math.max(step, snap(raw)) : null, reps: 10, done: false, warmup: true };
 }
 // 세트를 완료한 시각(set.doneAt)으로 세트 사이 쉰 시간을 되짚는다.
 // 20분이 넘으면 쉰 게 아니라 자리를 비운 것으로 보고 뺀다.
@@ -635,10 +643,67 @@ function mmss(sec) {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
 
+// ---------- 맨몸 운동이 드는 체중 ----------
+// 풀업 10회의 볼륨이 0kg이면 맨몸 운동은 기록에 안 남는다. 그래서 볼륨에 "체중 × 비율"을 더한다.
+// 비율표(BW_LOAD)와 근거는 exercise-db.js, 설계는 docs/superpowers/specs/2026-12-03-bodyweight-volume-design.md.
+// **최고 기록·1RM·정체 감지는 이걸 안 쓴다**(맨몸은 횟수로 따진다 — 체중이 변하면 과거 PR이 흔들린다).
+function bwRatio(name) {
+  return BW_LOAD.get(metKey(name)) ?? 0;
+}
+// 보조(어시스트) 기구: 적은 무게는 "핀 무게"라 체중에서 뺀다. 핀을 내리면(실력이 늘면) 볼륨이 오른다.
+function isAssist(name) {
+  return isAssistName(metKey(name));
+}
+// 그 운동이 드는 체중 몫. 과거 기록은 그때 체중으로 계산된다(소모 칼로리와 같은 규칙).
+// 비율이 없는 운동은 0을 돌려주고 bodyWeight()를 아예 부르지 않는다(볼륨 집계가 느려지지 않게).
+function bwBase(name, date = currentDate) {
+  const r = bwRatio(name);
+  return r ? Math.round(bodyWeight(date) * r * 100) / 100 : 0;
+}
+// 세트 하나가 실제로 들어 올린 무게
+function loadOf(name, weight, date = currentDate) {
+  const base = bwBase(name, date);
+  if (!base) return nonNeg(weight);
+  return isAssist(name) ? Math.max(0, base - nonNeg(weight)) : base + nonNeg(weight);
+}
 // 음수는 0으로 본다. 화면에서는 못 넣게 막지만, 다른 기기에서 망가진 값이 넘어오면
 // 볼륨이 음수가 되어 합계·그래프가 통째로 어긋난다.
-function volumeOf(w) {
-  return countedSets(w).reduce((v, s) => v + segsOf(s).reduce((t, x) => t + nonNeg(x.reps) * nonNeg(x.weight), 0), 0);
+// date는 그 기록의 날짜다 — 안 넘기면 보고 있는 날 체중으로 과거 볼륨을 계산한다(과거는 그때 체중으로).
+function volumeOf(w, date = currentDate) {
+  const base = bwBase(w.name, date);                       // 운동마다 한 번만 (세트마다 부르면 느리다)
+  const assist = base ? isAssist(w.name) : false;
+  const load = base
+    ? (x) => (assist ? Math.max(0, base - nonNeg(x.weight)) : base + nonNeg(x.weight))
+    : (x) => nonNeg(x.weight);
+  // kg 단위로 반올림한다 — 체중 × 비율은 51.2kg 같은 값이라 그대로 두면 요약에 "5,145.6 kg"이 뜬다.
+  // 운동마다 반올림해 두면 하루 요약(합)과 카드에 적힌 숫자가 어긋나지도 않는다.
+  return Math.round(countedSets(w).reduce((v, s) => v + segsOf(s).reduce((t, x) => t + nonNeg(x.reps) * load(x), 0), 0));
+}
+// 세트에 **적힌** 무게만으로 센 볼륨이 있나 — 운동 상세의 모드(lift/body)를 가르는 데 쓴다.
+// volumeOf로 가르면 맨몸 운동이 lift가 되어 "최고 1RM 0kg"이 뜬다(PR은 횟수로 두기로 했다).
+function hasOwnLoad(w) {
+  return countedSets(w).some((s) => segsOf(s).some((x) => nonNeg(x.reps) * nonNeg(x.weight) > 0));
+}
+// 운동 폼 한 줄: 체중을 볼륨에 쓰는 운동이면 그 근거. 설명이 아니라 그때그때 달라지는 값이라
+// 화면에 둔다(칼로리 추정 근거와 같은 자리). 안내는 도움말(HELP)에 있다.
+function bwHintText(name) {
+  const r = bwRatio(name);
+  if (!r) return '';
+  const kg = Math.round(bwBase(name));
+  return isAssist(name)
+    ? `<span class="muted">보조 무게를 기구에 보이는 그대로 적으세요 — 체중 ${kg}kg에서 빼서 볼륨을 세요.</span><br>`
+    : `<span class="muted">체중의 ${Math.round(r * 100)}%(${kg}kg)를 볼륨에 넣어 세요.</span><br>`;
+}
+// 어시스트는 "부하"와 "적는 무게"가 반대 방향이다. 부하를 f배로 만들려면 적는 무게를 이렇게 바꾼다:
+//   핀 = base − f × (base − 핀). 선형 사상이라 두 핀 무게의 중간값은 핀 공간에서도 그대로 중간값이다.
+// 워밍업 자동·다음 워밍업·드롭이 모두 이 하나를 쓴다.
+function scaleLoad(name, weight, f, date = currentDate) {
+  const step = Number(state.profile.weightStep) || 2.5;
+  const snap = (x) => Math.round(Math.round(x / step) * step * 100) / 100;
+  const w = nonNeg(weight);
+  if (!isAssist(name)) return snap(w * f);
+  const base = bwBase(name, date);
+  return base ? Math.min(base, Math.max(0, snap(base - (base - w) * f))) : snap(w * f);
 }
 // 드롭세트: 한 세트 안에서 무게를 내려 바로 이어 한 것. set.drops = [{ weight, reps }, …] (없으면 보통 세트)
 // 세트 수는 1세트로 세고, 볼륨·횟수에는 드롭까지 더한다. 최고 기록·1RM·과부하 제안은 본 세트(첫 무게)로 본다.
@@ -700,9 +765,11 @@ function copySet(s) {
   return { weight: s.weight ?? null, reps: s.reps ?? 0, ...(s.warmup ? { warmup: true } : {}), ...(drops.length ? { drops } : {}), done: false };
 }
 // 다음 드롭: 직전 무게의 80%를 무게 단위로 맞춰서, 횟수는 그대로 (보통 20~30% 내린다)
-function nextDrop(prev) {
+// 보조 기구는 핀을 **더 꽂아야** 가벼워진다 — 부하의 80%가 되는 핀 무게로(scaleLoad).
+function nextDrop(prev, name = '') {
   const step = Number(state.profile.weightStep) || 2.5;
   const w = Number(prev.weight) || 0;
+  if (isAssist(name) && bwBase(name)) return { weight: scaleLoad(name, w, 0.8), reps: Number(prev.reps) || 10 };
   const weight = w > 0 ? Math.max(step, Math.round(Math.round(w * 0.8 / step) * step * 100) / 100) : null;
   return { weight, reps: Number(prev.reps) || 10 };
 }
@@ -854,7 +921,10 @@ function overloadTip(name, before = currentDate) {
     const step = easy ? unit * 2 : unit;
     // 세트마다 무게가 달랐으면(피라미드 등) 첫 세트 무게만 말하면 틀린 말이 된다
     const varied = new Set(sets.map((x) => Number(x.weight) || 0)).size > 1;
-    return { kind: 'weight', from: weight, to: Math.round((weight + step) * 100) / 100, step, varied, ...(easy ? { easy } : {}), reps: target, date: last.date };
+    // 보조 기구는 핀을 **내리는** 것이 무게를 올리는 것이다 (0 아래로는 갈 곳이 없다 = 맨몸)
+    const assist = isAssist(name);
+    const to = assist ? Math.max(0, Math.round((weight - step) * 100) / 100) : Math.round((weight + step) * 100) / 100;
+    return { kind: 'weight', from: weight, to, step, varied, ...(assist ? { assist } : {}), ...(easy ? { easy } : {}), reps: target, date: last.date };
   }
   // 맨몸 운동은 무게 대신 횟수를 올린다
   return { kind: 'reps', from: target, to: target + (easy ? 3 : 2), ...(easy ? { easy } : {}), date: last.date };
@@ -873,11 +943,11 @@ function setsLikeLast(name, count = 0, reps = null, { progress = false } = {}) {
   }
   const src = last ? last.workout.sets : [];
   const tip = progress ? overloadTip(name) : null;
-  const bump = tip?.kind === 'weight' ? tip.step : 0;
+  const bump = tip?.kind === 'weight' ? (tip.assist ? -tip.step : tip.step) : 0;   // 보조는 핀을 줄이는 쪽
   const n = Math.max(1, Number(count) || src.length || 1);
   return Array.from({ length: n }, (_, i) => {
     const s = src[Math.min(i, src.length - 1)] || {};
-    const w = Number(s.weight) > 0 ? Math.round((Number(s.weight) + (s.warmup ? 0 : bump)) * 100) / 100 : null;   // 워밍업은 안 올린다
+    const w = Number(s.weight) > 0 ? Math.max(0, Math.round((Number(s.weight) + (s.warmup ? 0 : bump)) * 100) / 100) : null;   // 워밍업은 안 올린다
     const pick = Array.isArray(reps) ? reps[Math.min(i, reps.length - 1)] : reps;
     const r = tip?.kind === 'reps' ? tip.to : (Number(pick) || Number(s.reps) || 10);
     const drops = dropsOf(s).map((d) => ({ weight: d.weight ?? null, reps: d.reps ?? 0 }));
@@ -888,6 +958,14 @@ function setsVary(sets) {
   return new Set(sets.map((x) => `${Number(x.weight) || 0}×${Number(x.reps) || 0}`)).size > 1;
 }
 function overloadText(tip) {
+  // 보조 기구는 "핀을 줄이는" 말로 해야 방향이 맞는다 (올리라고 하면 더 쉽게 하라는 말이 된다)
+  if (tip.assist) {
+    const easy = tip.easy ? ' 여유가 많았어요(3개 이상 남음).' : '';
+    if (tip.varied) return `지난번 세트를 다 채웠어요.${easy} 오늘은 보조를 세트마다 ${tip.step}kg 줄여 봐요.`;
+    return tip.to > 0
+      ? `지난번 보조 ${tip.from}kg × ${tip.reps}회를 다 채웠어요.${easy} 오늘은 보조를 ${tip.to}kg로 줄여 봐요.`
+      : `지난번 보조 ${tip.from}kg × ${tip.reps}회를 다 채웠어요.${easy} 오늘은 보조 없이 해 봐요.`;
+  }
   if (tip.kind === 'hold') return `지난번 ${tip.from ? `${tip.from}kg × ` : ''}${tip.reps}회, 한계까지 간 세트가 있었어요. 오늘은 같은 무게로 여유를 만들어 봐요.`;
   const easy = tip.easy ? ' 여유가 많았어요(3개 이상 남음).' : '';
   if (tip.kind === 'weight' && tip.varied) return `지난번 세트를 다 채웠어요.${easy} 오늘은 세트마다 +${tip.step}kg 어때요?`;
@@ -1647,7 +1725,7 @@ function renderWorkouts() {
   const weight = bodyWeight();
   const totalSets = workouts.reduce((s, w) => s + workSets(w).length, 0);
   const done = workouts.reduce((s, w) => s + doneCount(w), 0);
-  const volume = workouts.reduce((s, w) => s + volumeOf(w), 0);
+  const volume = workouts.reduce((s, w) => s + volumeOf(w, currentDate), 0);
   const totalMin = workouts.reduce((s, w) => s + minutesOf(w), 0);
   const burn = dayBurn(currentDate);
   const setText = done ? `${done}/${totalSets}세트 완료` : `${totalSets}세트`;
@@ -1673,7 +1751,7 @@ function renderWorkouts() {
       ? `<div class="ss-link ${linked ? 'on' : ''}">
       <button data-ss-link="${w.id}:${next.id}">${ic('link')}${linked ? '슈퍼세트 · 풀기' : '아래 운동과 슈퍼세트로 묶기'}</button></div>`
       : '';
-    const vol = volumeOf(w);
+    const vol = volumeOf(w, currentDate);
     const cardio = cardioMode(w);
     const done = doneCount(w);
     const pr = personalBest(w.name);
@@ -2562,15 +2640,20 @@ function setPlateCfg(change) {
 // 무게는 ± 단위로 맞추고, 바보다 가볍거나 앞 세트와 같아지는 단계는 건너뛴다.
 function warmupRamp(name, work) {
   const W = Number(work) || 0;
-  if (!(W > 0)) return [];
+  // 보조 기구는 핀이 클수록 가볍다 — 비율을 핀 무게로 뒤집고(scaleLoad), 핀 0(맨몸)에서도 짤 수 있다.
+  const assist = isAssist(name) && bwBase(name) > 0;
+  if (!(W > 0) && !assist) return [];
   const step = Number(state.profile.weightStep) || 2.5;
   const round = (x) => Math.round(Math.round(x / step) * step * 100) / 100;
   const bar = isBarbell(name) ? plateCfg().bar : 0;
-  const plan = bar ? [[bar, 10], [W * 0.4, 5], [W * 0.6, 3], [W * 0.8, 2]] : [[W * 0.5, 10], [W * 0.75, 5]];
+  const plan = bar ? [[null, 10], [0.4, 5], [0.6, 3], [0.8, 2]] : [[0.5, 10], [0.75, 5]];
   const out = [];
-  for (const [raw, reps] of plan) {
-    const kg = raw === bar ? bar : round(raw);
-    if (kg <= 0 || kg >= W || kg < bar || kg <= (out.at(-1)?.weight ?? 0)) continue;
+  for (const [f, reps] of plan) {
+    const kg = f === null ? bar : (assist ? scaleLoad(name, W, f) : round(W * f));
+    const prev = out.at(-1)?.weight;
+    // 본 세트보다 가벼워야 하고 단계마다 무거워져야 한다 (보조는 핀이 줄어드는 쪽이 무거워지는 쪽)
+    if (assist ? (kg <= W || (prev !== undefined && kg >= prev))
+      : (kg <= 0 || kg >= W || kg < bar || kg <= (prev ?? 0))) continue;
     out.push({ weight: kg, reps, warmup: true });
   }
   return out;
@@ -2687,6 +2770,11 @@ const HELP = [
     <br>카드는 <b>종목과 세트 수만</b> 보이게 접혀 있어요. 카드를 누르면 열려서 세트별 중량·횟수를 적을 수 있어요.
     <br>세트 번호를 누르면 완료 체크가 되고, 체크한 세트만 볼륨·소모 칼로리에 들어가요(하나도 안 하면 전체를 세요).
     <br><b>W</b>는 워밍업 세트라 기록·볼륨에서 빠지고, <b>↘</b>는 무게를 내려 이어 한 드롭세트예요.
+    <br><b>맨몸 운동</b>(풀업·딥스·푸시업·맨몸스쿼트…)은 <b>체중의 일정 비율을 볼륨에</b> 넣어 세요.
+    풀업·딥스는 체중 전체, 푸시업은 64%, 맨몸스쿼트는 77%처럼 종목마다 달라요(힘판 실측과 논문 값이에요).
+    최고 기록은 그대로 <b>횟수</b>로 따져요 — 체중이 바뀌어도 지난 기록이 흔들리지 않게요.
+    <br><b>어시스트 풀업·딥스 머신</b>은 기구에 보이는 <b>보조 무게를 그대로</b> 적으세요(비우면 보조 없이예요).
+    체중에서 빼서 세니까 보조를 줄이면 볼륨이 올라가고, 워밍업·드롭·과부하 제안도 모두 "보조를 줄이는" 쪽으로 나와요.
     <br>세트 수는 <b>−/+</b>로 바꿔요. 줄였다가 다시 늘리면 적어 둔 세트가 그대로 돌아와요.
     <br><b>휴식 타이머</b>는 화면 아래 늘 떠 있는 <b>휴식</b> 버튼이에요. 누르면 바로 켜지고, 세트 번호를 눌러 완료해도 저절로 켜져요.
     <b>휴식</b> 시간은 운동마다 정해요(스쿼트 3분, 컬 1분처럼). 다음에 같은 운동을 넣으면 지난번 휴식으로 채워져요.
@@ -2894,7 +2982,9 @@ async function saveBackupNow() {
 // 운동에 따라 보고 싶은 숫자가 달라서 머리 숫자·타일·그래프·표 머리가 전부 이걸 따른다.
 function exSheetMode(name, log) {
   if (isCardioName(name) && log.some((x) => cardioMode(x.w))) return 'cardio';
-  return log.some((x) => volumeOf(x.w) > 0) ? 'lift' : 'body';
+  // 세트에 **적힌** 무게로 가른다. volumeOf로 가르면 맨몸 운동이 체중 볼륨 때문에 lift가 되어
+  // "최고 1RM 0kg"이 뜬다 (맨몸의 PR은 횟수로 따지기로 했다).
+  return log.some((x) => hasOwnLoad(x.w)) ? 'lift' : 'body';
 }
 
 // 세트 하나의 총 횟수 (드롭까지)
@@ -2951,7 +3041,7 @@ function renderExSheet() {
   const dates = [...new Set(log.map((x) => x.date))];        // 최근부터
   const pr = personalBest(name);
   const sets = log.reduce((n, x) => n + countedSets(x.w).length, 0);
-  const vol = log.reduce((v, x) => v + volumeOf(x.w), 0);
+  const vol = log.reduce((v, x) => v + volumeOf(x.w, x.date), 0);
   const reps = log.reduce((n, x) => n + countedSets(x.w).reduce((r, s) => r + setReps(s), 0), 0);
   const tot = log.reduce((a, x) => {
     const c = cardioMode(x.w) ? cardioSum(x.w) : { min: 0, km: 0 };
@@ -2994,7 +3084,9 @@ function renderExSheet() {
         ['한 번 평균', Math.round(vol / dates.length).toLocaleString(), 'kg']]
       : [['총 세트', sets.toLocaleString(), ''],
         ['총 횟수', reps.toLocaleString(), '회'],
-        ['한 번 평균', Math.round(reps / dates.length).toLocaleString(), '회']];
+        // 맨몸 운동은 체중으로 볼륨이 나온다 — 이 기능으로 생긴 숫자를 볼 자리가 여기다
+        bwRatio(name) ? ['총 볼륨', Math.round(vol).toLocaleString(), 'kg']
+          : ['한 번 평균', Math.round(reps / dates.length).toLocaleString(), '회']];
 
   const chartHead = mode === 'cardio' ? (cardioKm ? '거리 그래프' : '시간 그래프')
     : mode === 'lift' ? '1RM 그래프' : '최고 횟수 그래프';
@@ -3011,11 +3103,11 @@ function renderExSheet() {
   }
 
   // ── 기록 표: 날짜 · 그 날 가장 센 세트 · 세트 수 · 볼륨(막대) ──
-  const rowAmt = (w) => (mode === 'cardio' ? nonNeg(cardioSum(w)[cardioKm ? 'km' : 'min'])
-    : mode === 'lift' ? volumeOf(w)
+  const rowAmt = (w, date) => (mode === 'cardio' ? nonNeg(cardioSum(w)[cardioKm ? 'km' : 'min'])
+    : mode === 'lift' ? volumeOf(w, date)
       : countedSets(w).reduce((n, s) => n + setReps(s), 0));
   const shown = log.slice(0, SHEET_ROWS);
-  const amtMax = Math.max(1, ...shown.map((x) => rowAmt(x.w)));
+  const amtMax = Math.max(1, ...shown.map((x) => rowAmt(x.w, x.date)));
   const head = mode === 'cardio'
     ? ['날짜', cardioKm ? '시간' : '거리', '페이스', cardioKm ? '거리' : '시간']
     : ['날짜', '최고 세트', '세트', mode === 'lift' ? '볼륨' : '횟수'];
@@ -3023,7 +3115,7 @@ function renderExSheet() {
   const rows = shown.map(({ date, w }) => {
     const counted = countedSets(w);
     const chips = setChipList(w);
-    const amt = rowAmt(w);
+    const amt = rowAmt(w, date);
     let mid;
     if (mode === 'cardio') {
       const c = cardioSum(w);
@@ -3155,7 +3247,7 @@ function weekReport(endDate = currentDate) {
       if (!day) continue;
       const w = day.workouts || [];
       if (w.length) days += 1;
-      w.forEach((x) => { sets += countedSets(x).length; vol += volumeOf(x); minutes += minutesOf(x); });
+      w.forEach((x) => { sets += countedSets(x).length; vol += volumeOf(x, d); minutes += minutesOf(x); });
       burn += dayBurn(d);
       const kcal = dayIntake(day);
       if (kcal) { intake += kcal; mealDays += 1; }   // 안 적은 날까지 나누면 평균이 엉뚱해진다
@@ -3209,7 +3301,7 @@ function partVolumeBuckets(part, days = range, endDate = currentDate) {
     let vol = 0;
     for (let d = from; d <= to; d = shiftDate(d, 1)) {
       (state.days[d]?.workouts || []).forEach((w) => {
-        if (partOf(w.name) === part) vol += volumeOf(w);
+        if (partOf(w.name) === part) vol += volumeOf(w, d);
       });
     }
     out.unshift({ date: to, from, days: Math.min(i + step, days) - i, value: Math.round(vol) });
@@ -3489,7 +3581,7 @@ function calDetailHtml(date) {
       <div class="cal-actions">${mealBtn}<button type="button" data-goto="${date}">이 날 열기</button></div>`;
   }
   const sets = ws.reduce((n, w) => n + countedSets(w).length, 0);
-  const vol = ws.reduce((n, w) => n + volumeOf(w), 0);
+  const vol = ws.reduce((n, w) => n + volumeOf(w, date), 0);
   const min = Number(d.sessionMin) > 0 ? Math.round(d.sessionMin) : ws.reduce((n, w) => n + minutesOf(w), 0);
   const burn = dayBurn(date);
   const stat = (v, unit, label) => `<div><strong>${v}<small>${unit}</small></strong><span>${label}</span></div>`;
@@ -3538,7 +3630,7 @@ function calExHtml(w, date) {
   const chips = setChipList(w).join('');
   const pb = personalBest(w.name);
   const pr = pb?.date === date && lastRecord(w.name, date) ? '<span class="cal-pr" title="신기록">PR</span>' : '';
-  const vol = volumeOf(w);
+  const vol = volumeOf(w, date);
   const n = countedSets(w).length;
   const sum = cardio ? cardioSummary(w)
     : [n ? `${n}세트` : '', vol ? `${vol.toLocaleString()}kg` : '', !chips && Number(w.minutes) > 0 ? `${w.minutes}분` : ''].filter(Boolean).join(' · ');
@@ -3634,23 +3726,25 @@ function cardioRowsHtml(rows, a) {
 function setRowsHtml(rows, a) {
   if (rows.some(isCardioSet)) return cardioRowsHtml(rows, a);
   const no = (i) => rows.slice(0, i + 1).filter((x) => !x.warmup).length;
+  // 보조 기구는 적는 무게가 "핀 무게"다. 빈칸(0)은 보조 없이 = 맨몸.
+  const ph = isAssist(a.name ?? '') ? '보조' : '맨몸';
   return rows.map((s, i) => `
     <div class="perset-row">
       <button type="button" class="perset-no ${s.warmup ? 'warm' : ''}" data-${a.w}="${a.key}${i}" aria-pressed="${!!s.warmup}" title="누르면 워밍업 ↔ 본 세트">${s.warmup ? '워밍업' : `${no(i)}세트`}</button>
-      <label><input type="number" inputmode="decimal" min="0" step="0.5" placeholder="맨몸" value="${s.weight ?? ''}" data-${a.v}="${a.key}${i}:weight" aria-label="${a.label}${i + 1}세트 중량"><span>kg</span></label>
+      <label><input type="number" inputmode="decimal" min="0" step="0.5" placeholder="${ph}" value="${s.weight ?? ''}" data-${a.v}="${a.key}${i}:weight" aria-label="${a.label}${i + 1}세트 중량"><span>kg</span></label>
       <label><input type="number" inputmode="numeric" min="0" value="${s.reps ?? ''}" data-${a.v}="${a.key}${i}:reps" aria-label="${a.label}${i + 1}세트 횟수"><span>회</span></label>
       <button type="button" class="perset-drop" data-${a.d}="${a.key}${i}" title="드롭세트: 무게를 내려 이어 한 것을 이 세트에 붙여요" aria-label="${a.label}${i + 1}세트에 드롭 추가">↘</button>
     </div>${dropsOf(s).map((d, k) => `
     <div class="perset-row drop">
       <span class="drop-mark" aria-hidden="true">↘</span>
-      <label><input type="number" inputmode="decimal" min="0" step="0.5" placeholder="맨몸" value="${d.weight ?? ''}" data-${a.dv}="${a.key}${i}:${k}:weight" aria-label="${a.label}${i + 1}세트 ${k + 1}번째 드롭 중량"><span>kg</span></label>
+      <label><input type="number" inputmode="decimal" min="0" step="0.5" placeholder="${ph}" value="${d.weight ?? ''}" data-${a.dv}="${a.key}${i}:${k}:weight" aria-label="${a.label}${i + 1}세트 ${k + 1}번째 드롭 중량"><span>kg</span></label>
       <label><input type="number" inputmode="numeric" min="0" value="${d.reps ?? ''}" data-${a.dv}="${a.key}${i}:${k}:reps" aria-label="${a.label}${i + 1}세트 ${k + 1}번째 드롭 횟수"><span>회</span></label>
       <button type="button" class="del" data-${a.dx}="${a.key}${i}:${k}" aria-label="드롭 빼기">✕</button>
     </div>`).join('')}`).join('');
 }
 // 폼 표의 드롭: 더하기(직전 무게의 80%) · 빼기 · 값 고치기
-function formDropAdd(row) {
-  row.drops = [...dropsOf(row), nextDrop(segsOf(row).at(-1))];
+function formDropAdd(row, name = '') {
+  row.drops = [...dropsOf(row), nextDrop(segsOf(row).at(-1), name)];
 }
 function formDropDel(row, k) {
   const drops = dropsOf(row);
@@ -3676,7 +3770,7 @@ function renderPerSet() {
   // 치는 중엔 다시 그리지 않는다 — 입력칸만 (세트 번호 버튼까지 막으면 눌러도 안 바뀐 것처럼 보인다)
   if (document.activeElement?.matches?.('#perSetBox input')) return;
   // 세트 번호(워밍업)·↘(드롭세트) 설명은 화면에 적지 않고 도움말에 모아 둔다
-  $('#perSetBox').innerHTML = setRowsHtml(perSet, { key: '', w: 'psw', v: 'ps', d: 'psd', dv: 'psdv', dx: 'psdx', label: '' });
+  $('#perSetBox').innerHTML = setRowsHtml(perSet, { key: '', w: 'psw', v: 'ps', d: 'psd', dv: 'psdv', dx: 'psdx', label: '', name: $('#exName').value.trim() });
 }
 // 세트 칸에 적힌 수. 지우는 중(빈칸·0)이면 0 — 이때는 표를 건드리지 않는다.
 // (예전엔 빈칸을 1세트로 봐서, 4를 지우고 3을 치면 2~4세트가 날아가고 1세트 값으로 다시 채워졌다)
@@ -3715,7 +3809,7 @@ function partnerHint(name) {
   return `↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))}${tip ? `<br><span class="tip">${overloadText(tip)}</span>` : ''}`;
 }
 function partnerRowsHtml(p, k) {
-  return setRowsHtml(p.sets, { key: `${k}:`, w: 'ppw', v: 'pps', d: 'ppd', dv: 'ppdv', dx: 'ppdx', label: `${k + 2}번째 운동 ` });
+  return setRowsHtml(p.sets, { key: `${k}:`, w: 'ppw', v: 'pps', d: 'ppd', dv: 'ppdv', dx: 'ppdx', label: `${k + 2}번째 운동 `, name: p.name });
 }
 function renderPartners() {
   $('#ssBox').innerHTML = partners.map((p, k) => `
@@ -3777,7 +3871,7 @@ function updateExHint() {
   // 다른 이름(사레레, 렛풀다운…)으로 적었으면 어느 운동으로 묶이는지 한 줄 (적은 이름은 그대로 둔다)
   const canon = name ? exCanon(name) : null;
   const same = canon && exKey(canon) !== exKey(name) ? `<span class="muted">= ${esc(canon)}</span><br>` : '';
-  $('#exHint').innerHTML = same + (last
+  $('#exHint').innerHTML = same + (name ? bwHintText(name) : '') + (last
     // "지난번" 줄이 곧 그 운동의 과거다 — 누르면 운동 상세(전체 기록·최고·1RM 그래프)가 열린다.
     // 이름 칸은 글자를 치는 곳이라 누르는 걸 가로챌 수 없어서, 화면에 버튼을 더 얹지 않고 이 줄을 쓴다.
     ? `<button type="button" class="hint-log" data-ex-log="${esc(name)}"><span>↩ 지난번 ${fmtDate(last.date)}: ${esc(setsText(last.workout))}</span><em>기록 ›</em></button>` +
@@ -4685,7 +4779,7 @@ $('#ssBox').addEventListener('click', (e) => {
     const [k, i, d] = (pb.dataset.ppd || pb.dataset.ppdx).split(':').map(Number);
     const row = partners[k]?.sets[i];
     if (!row) return;
-    if (pb.dataset.ppd) formDropAdd(row);
+    if (pb.dataset.ppd) formDropAdd(row, partners[k].name);
     else formDropDel(row, d);
     partners[k].touched = true;
     $(`#ssRows${k}`).innerHTML = partnerRowsHtml(partners[k], k);
@@ -4718,7 +4812,7 @@ $('#exHint').addEventListener('click', (e) => {
 $('#perSetBox').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (b?.dataset.psd != null && perSet[b.dataset.psd]) {
-    formDropAdd(perSet[b.dataset.psd]);
+    formDropAdd(perSet[b.dataset.psd], $('#exName').value.trim());
     perSetTouched = true;
     renderPerSet();
     return;
@@ -5313,7 +5407,7 @@ document.addEventListener('click', (e) => {
       set = w?.sets[at != null ? Number(at) : dropTarget(w)];
     }
     if (!set) return;
-    set.drops = [...dropsOf(set), nextDrop(segsOf(set).at(-1))];
+    set.drops = [...dropsOf(set), nextDrop(segsOf(set).at(-1), w.name)];
     // 세트를 완료하고 나서 드롭을 이어 했으면 쉬는 시간은 드롭이 끝난 지금부터다
     if (set.done) { set.doneAt = Date.now(); restAfter(w); }
   } else if (ds.dropDel) {

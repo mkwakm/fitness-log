@@ -30,7 +30,8 @@ export default async function (t) {
   const data = await page.evaluate(() => shareCardData(todayStr()));
   t.eq(data.title, '가슴·삼두', '제목은 분할 이름');
   t.eq(data.sets, 4, '본 세트만 셈 (워밍업 빼고, 체크 안 한 세트 빼고)');
-  t.eq(data.vol, 75 * 8 + 75 * 6 + 25 * 12, '볼륨은 화면과 같은 집계');
+  // 딥스는 맨몸 운동이라 체중이 볼륨에 들어간다(체중을 안 적었으면 기본 70kg). 화면과 같은 집계.
+  t.eq(data.vol, 75 * 8 + 75 * 6 + 25 * 12 + 70 * 12, '볼륨은 화면과 같은 집계 (맨몸 딥스는 체중으로)');
   t.eq(data.exercises.map((e) => e.best), ['75kg × 8', '12회', '25kg × 12'], '운동마다 가장 센 세트 (맨몸은 횟수)');
   t.eq(data.exercises.map((e) => e.pr), [true, false, false], '신기록은 예전 기록을 넘긴 것만 (처음 해 본 딥스는 아님)');
   t.eq(data.prs, 1, '신기록 수');

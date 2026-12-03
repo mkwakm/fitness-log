@@ -14,7 +14,7 @@ function shareCardData(date) {
   const d = state.days[date];
   const ws = d?.workouts || [];
   const sets = ws.reduce((n, w) => n + countedSets(w).length, 0);
-  const vol = Math.round(ws.reduce((v, w) => v + volumeOf(w), 0));
+  const vol = Math.round(ws.reduce((v, w) => v + volumeOf(w, date), 0));
   // 시간을 쟀으면 그 시간, 안 쟀으면 세트로 추정한 시간 ("0분"이라고 적으면 틀린 말이 된다)
   const session = Math.floor(sessionSeconds(d) / 60);
   const min = session || Math.round(ws.reduce((m, w) => m + minutesOf(w), 0));
