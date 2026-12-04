@@ -2,7 +2,8 @@
 //  · 맨몸 운동은 볼륨에 "체중 × 비율"을 더한다 — 비율은 힘판 실측·원 논문 계산값이라 바뀌면 지난 기록이 달라진다.
 //  · 최고 기록·1RM·정체 감지는 **안 쓴다**(맨몸의 PR은 횟수로).
 //  · 어시스트는 적은 무게를 체중에서 뺀다 — 볼륨뿐 아니라 과부하·워밍업·드롭의 방향이 전부 뒤집힌다.
-import { tab, text, wait, ago, openEx, addWorkout } from './lib.mjs';
+//  · PR·1RM·그래프·정체는 **핀 무게를 무게로 읽지 않는다**(횟수로) — 안 그러면 보조를 줄일수록 숫자가 내려간다.
+import { tab, text, wait, ago, openEx, openAllEx, addWorkout } from './lib.mjs';
 
 export default async function (t) {
   const page = await t.open();
@@ -144,6 +145,56 @@ export default async function (t) {
   t.eq(await page.getAttribute('[data-ps="0:weight"]', 'placeholder'), '보조', '보조 기구는 칸 placeholder가 "보조"');
   t.ok(await ev(() => HELP.some(([, body]) => body.includes('체중의 일정 비율') && body.includes('어시스트'))),
     '안내는 도움말에 있다 (화면에 설명을 적지 않는다)');
+
+  // ── 어시스트의 방향: PR·1RM·그래프·정체도 뒤집혀야 한다 (적은 숫자는 "덜어 준 무게"다) ──
+  // 2026-12-04에 찾은 결함: 볼륨·과부하·워밍업·드롭만 뒤집어서, 보조를 40→10kg로 줄이면(= 세졌으면)
+  // 1RM 그래프가 51→13으로 내려가고 정리 글이 "정체 (1RM 3번 연속 제자리)"라고 말했다.
+  t.eq(await ev(() => ['어시스트풀업', '어시스트딥스', '밴드풀업', '풀업', '푸시업', '벤치프레스', '러닝머신'].map(isOwnLoad)),
+    [false, false, false, true, true, true, true], '적은 무게가 부하인 운동 가리기 (어시스트만 아니다)');
+  t.eq(await ev(() => [prWeight('어시스트풀업', { weight: 30 }), prWeight('풀업', { weight: 30 }), prWeight('어시스트풀업', {})]),
+    [0, 30, 0], 'PR 계산용 무게: 어시스트는 0 (그러면 기존 "맨몸은 횟수로" 갈래를 탄다)');
+
+  const p4 = await t.open();
+  const ev4 = (fn, ...a) => p4.evaluate(fn, ...a);
+  await ev4(([a, b, c, d]) => {
+    const mk = (id, pin) => ({ id, name: '어시스트풀업', sets: [
+      { weight: pin, reps: 8, done: true }, { weight: pin, reps: 8, done: true }, { weight: pin, reps: 8, done: true }] });
+    [[a, 40], [b, 30], [c, 20], [d, 10]].forEach(([dt, pin], i) => {
+      state.days[dt] = { meals: [], note: '', weight: 80, workouts: [mk('a' + i, pin)] };
+    });
+    currentDate = d; save(); render();
+  }, [ago(30), ago(20), ago(10), ago(0)]);
+
+  t.eq(await ev4(() => exSheetMode('어시스트풀업', exerciseLog('어시스트풀업'))), 'body',
+    '어시스트는 body 모드 (핀 무게로 1RM을 내면 거꾸로다)');
+  t.eq(await ev4(() => { const pb = personalBest('어시스트풀업'); return [pb.reps, pb.weight, pb.rm]; }), [8, 0, 0],
+    '어시스트의 최고 기록은 횟수 (핀 무게가 1RM으로 들어가지 않는다)');
+  t.eq(await ev4(() => liftHistory('어시스트풀업')), [], '어시스트는 1RM 그래프에 안 나온다 (유산소와 같은 취급)');
+  // 보고 있는 날 뒤에서 봐야 네 번이 다 들어간다 (plateauTip은 before보다 앞선 기록만 본다)
+  t.eq(await ev4(() => plateauTip('어시스트풀업', shiftDate(currentDate, 1))), null,
+    '보조를 40→10kg로 줄인 것이 "정체"로 잡히지 않는다');
+  t.ok(await ev4(() => { openChartSheet('lift'); const ns = [...$('#liftPick').options].map((o) => o.value); closeChartSheet('lift'); return !ns.includes('어시스트풀업'); }),
+    '1RM 그래프 운동 고르기에서 어시스트를 뺀다 (빈 그래프가 뜨지 않게)');
+
+  await openAllEx(p4);
+  const aCard = await p4.textContent('#workoutList');
+  t.ok(aCard.includes('최고 8회'), '카드의 최고 기록은 "최고 8회" (예전엔 "최고 40kg × 8회 (1RM 51kg)")');
+  t.ok(!aCard.includes('1RM'), '카드에 1RM을 적지 않는다 (보조를 줄이면 내려가는 숫자였다)');
+  await ev4(() => openExSheet('어시스트풀업'));
+  await wait(p4, 100);
+  const aSheet = await text(p4, '#exSheetBody');
+  t.ok(aSheet.includes('최고 횟수') && !aSheet.includes('최고 1RM'), '운동 상세 머리도 횟수');
+  t.ok(aSheet.includes('총 볼륨'), '진전이 보이는 자리는 총 볼륨 (960 → 1,680kg으로 오른다)');
+  await ev4(() => closeExSheet());
+
+  const rpt = await ev4(() => recordText());
+  t.ok(!rpt.includes('정체'), '정리 글에 정체 경고가 없다 (Claude가 읽는 문서다)');
+  t.ok(rpt.includes('최고 8회') && !rpt.includes('맨몸×8'), '정리 글의 최고는 "8회" — 보조받은 세트를 "맨몸"이라 쓰면 거짓이다');
+  t.ok(rpt.includes('10×8'), '그 날 핀 무게는 날짜별 줄에 그대로 남는다 (40 → 10kg이 보여야 한다)');
+  t.eq(await ev4((d) => shareCardData(d).exercises[0].best, ago(0)), '8회', '오운완 카드도 횟수');
+  // 볼륨은 그대로 (이 수정이 볼륨 방향을 건드리지 않았다)
+  t.eq(await ev4((d) => volumeOf(state.days[d].workouts[0], d), ago(0)), 1680, '볼륨은 그대로 (80 − 10) × 24');
+  t.eq(await ev4((d) => volumeOf(state.days[d].workouts[0], d), ago(30)), 960, '보조가 많던 날은 더 낮다');
 
   // ── 끝에서 끝까지: 폼으로 넣은 맨몸 운동이 카드 볼륨에 보인다 ──
   const p3 = await t.open();

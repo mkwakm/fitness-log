@@ -654,6 +654,19 @@ function bwRatio(name) {
 function isAssist(name) {
   return isAssistName(metKey(name));
 }
+// 적은 무게가 "든 무게"인가. 어시스트 기구에 적는 숫자는 **덜어 준 무게**라 부하가 아니다.
+// 이걸 무게로 읽으면 PR·1RM·그래프·정체가 전부 거꾸로 돈다 — 보조를 40→10kg로 줄이면(= 세졌으면)
+// 1RM 그래프가 51→13으로 내려가고 "정체 (1RM 3번 연속 제자리)"라고 말했다.
+// 사용자 결정은 "PR은 횟수로"다(설계 문서: PR 경로는 안 건드린다 — 적은 무게가 부하일 때만 성립하는 말이었다).
+// 그래서 어시스트는 맨몸과 같이 **횟수**로 따진다: 무게를 0으로 읽으면 기존의 맨몸 갈래
+// (rm === 0 → 횟수 비교)가 그대로 적용되고 새 갈래를 만들 필요가 없다.
+function isOwnLoad(name) {
+  return !(isAssist(name) && bwRatio(name));
+}
+// PR·1RM 계산에 쓸 무게. 집계(volumeOf)는 이걸 쓰지 않는다 — 볼륨은 체중 − 핀으로 센다.
+function prWeight(name, s) {
+  return isOwnLoad(name) ? nonNeg(s?.weight) : 0;
+}
 // 그 운동이 드는 체중 몫. 과거 기록은 그때 체중으로 계산된다(소모 칼로리와 같은 규칙).
 // 비율이 없는 운동은 0을 돌려주고 bodyWeight()를 아예 부르지 않는다(볼륨 집계가 느려지지 않게).
 function bwBase(name, date = currentDate) {
@@ -682,6 +695,7 @@ function volumeOf(w, date = currentDate) {
 // 세트에 **적힌** 무게만으로 센 볼륨이 있나 — 운동 상세의 모드(lift/body)를 가르는 데 쓴다.
 // volumeOf로 가르면 맨몸 운동이 lift가 되어 "최고 1RM 0kg"이 뜬다(PR은 횟수로 두기로 했다).
 function hasOwnLoad(w) {
+  if (!isOwnLoad(w.name)) return false;      // 어시스트는 적은 무게가 부하가 아니다 (횟수로 따진다)
   return countedSets(w).some((s) => segsOf(s).some((x) => nonNeg(x.reps) * nonNeg(x.weight) > 0));
 }
 // 운동 폼 한 줄: 체중을 볼륨에 쓰는 운동이면 그 근거. 설명이 아니라 그때그때 달라지는 값이라
@@ -863,7 +877,7 @@ function personalBest(name) {
     for (const w of state.days[date].workouts) {
       if (metKey(w.name) !== key) continue;
       for (const s of countedSets(w)) {
-        const weight = Number(s.weight) || 0;
+        const weight = prWeight(w.name, s);     // 어시스트는 0 → 아래 "맨몸은 횟수로" 갈래를 탄다
         const reps = Number(s.reps) || 0;
         if (!weight && !reps) continue;
         const rm = oneRM(weight, reps);
@@ -1763,7 +1777,7 @@ function renderWorkouts() {
     const tip = overloadTip(w.name);
     const stall = plateauFor(w.name, tip);
     const rest = avgRest(w);
-    const todayRm = Math.max(0, ...countedSets(w).map((x) => oneRM(Number(x.weight) || 0, Number(x.reps) || 0)));
+    const todayRm = Math.max(0, ...countedSets(w).map((x) => oneRM(prWeight(w.name, x), Number(x.reps) || 0)));
     // 접은 카드엔 이름과 세트 수만 (사용자: "주저리주저리 말고 종목·세트만, 누르면 열리게").
     // 속은 펼쳤을 때만 그린다 — 운동이 많은 날 세트 표를 다 그리면 그만큼 느려진다.
     const open = exOpen.has(w.id);
@@ -2041,7 +2055,7 @@ async function fillBodyPhotos() {
 const PLATEAU_RUNS = 3;
 const PLATEAU_MIN_DAYS = 10;
 function plateauTip(name, before = currentDate) {
-  if (!name || isCardioName(name)) return null;
+  if (!name || isCardioName(name) || !isOwnLoad(name)) return null;   // 1RM이 없는 운동은 정체를 못 본다
   const hist = liftHistory(name).filter((p) => p.date < before);
   if (hist.length < PLATEAU_RUNS + 1) return null;
   const recent = hist.slice(-PLATEAU_RUNS);
@@ -2059,6 +2073,7 @@ function plateauFor(name, tip, before = currentDate) {
 }
 
 function liftHistory(name) {
+  if (!isOwnLoad(name)) return [];     // 어시스트는 1RM이 없다 (유산소와 같은 취급)
   const key = metKey(name);
   return Object.keys(state.days).sort().map((date) => {
     const w = state.days[date].workouts.find((x) => metKey(x.name) === key);
@@ -2071,7 +2086,8 @@ function liftHistory(name) {
 function renderLiftChart() {
   const all = [...new Set(Object.keys(state.days).sort().reverse()
     .flatMap((d) => state.days[d].workouts.map((w) => w.name)))];
-  const names = all.filter((n) => !isCardioName(n));   // 유산소는 1RM이 없다 (운동 상세의 거리 그래프로)
+  // 유산소·어시스트는 1RM이 없다 (어시스트에 적는 숫자는 덜어 준 무게다 — 운동 상세의 횟수 그래프로)
+  const names = all.filter((n) => !isCardioName(n) && isOwnLoad(n));
   $('#liftPick').hidden = $('#liftDetail').hidden = !names.length;
   if (!names.length) { $('#liftChart').innerHTML = `<p class="muted">${all.length ? '1RM을 낼 근력 운동 기록이 없어요.' : '아직 운동 기록이 없어요.'}</p>`; return; }
 
@@ -3125,7 +3141,7 @@ function renderExSheet() {
     } else {
       // 그 날 가장 센 세트 (1RM 기준, 맨몸은 횟수)
       const top = counted.slice().sort((a, b) =>
-        (oneRM(Number(b.weight) || 0, Number(b.reps) || 0) - oneRM(Number(a.weight) || 0, Number(a.reps) || 0))
+        (oneRM(prWeight(name, b), Number(b.reps) || 0) - oneRM(prWeight(name, a), Number(a.reps) || 0))
         || ((Number(b.reps) || 0) - (Number(a.reps) || 0)))[0];
       const topText = !top ? '<i>-</i>'
         : Number(top.weight) ? `${Number(top.weight)}<i>kg×${Number(top.reps) || 0}</i>`

@@ -24,7 +24,7 @@ function shareCardData(date) {
     // 그 날 가장 센 세트(1RM 기준). 맨몸이면 가장 많이 한 횟수
     let top = null;
     for (const s of counted) {
-      const weight = nonNeg(s.weight);
+      const weight = prWeight(w.name, s);   // 어시스트는 0 → 횟수로 따진다 (화면과 같은 규칙)
       const reps = nonNeg(s.reps);
       if (!weight && !reps) continue;
       const rm = oneRM(weight, reps);

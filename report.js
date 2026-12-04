@@ -26,12 +26,12 @@ function rpSet(s, checks) {
 function rpTop(w) {
   let best = null;
   for (const s of countedSets(w)) {
-    const weight = nonNeg(s.weight);
+    const weight = prWeight(w.name, s);     // 어시스트는 0 → 횟수로 따진다 (화면과 같은 규칙)
     const reps = nonNeg(s.reps);
     if (!weight && !reps) continue;
     const rm = oneRM(weight, reps);
     if (!best || rm > best.rm || (rm === best.rm && weight > best.weight) || (!rm && !best.rm && reps > best.reps)) {
-      best = { weight, reps, rm };
+      best = { weight, reps, rm, ...(isOwnLoad(w.name) ? {} : { assist: true }) };
     }
   }
   return best;
@@ -43,6 +43,8 @@ function rpBetter(a, b) {      // a가 b보다 센 기록인지
 }
 function rpTopText(t) {
   if (!t) return '-';
+  // 어시스트는 적은 숫자가 덜어 준 무게라 "맨몸×8"이라고 쓰면 거짓이다 (그 날 핀 무게는 날짜별 줄에 있다)
+  if (t.assist) return `${t.reps}회`;
   return t.weight ? `${rpSeg(t.weight, t.reps)} (1RM ${t.rm}kg)` : rpSeg(0, t.reps);
 }
 function rpDate(date) {
