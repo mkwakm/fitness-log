@@ -196,6 +196,39 @@ export default async function (t) {
   t.eq(await ev4((d) => volumeOf(state.days[d].workouts[0], d), ago(0)), 1680, '볼륨은 그대로 (80 − 10) × 24');
   t.eq(await ev4((d) => volumeOf(state.days[d].workouts[0], d), ago(30)), 960, '보조가 많던 날은 더 낮다');
 
+  // ── 비율표에 없는 '어시스' 이름은 **일반 운동으로 한결같이** 다룬다 (2026-12-04에 찾은 결함) ──
+  // 예전엔 isAssist만 참이라 방향이 반쪽만 뒤집혔다: 볼륨·워밍업·드롭은 핀을 든 무게로 세면서
+  // 과부하 제안만 "보조를 줄여 봐요"라고 말해 한 화면에서 방향이 엇갈렸다.
+  // 체중을 모르면(비율표에 없으면) 뺄 수가 없으니, 뒤집는 곳 전부가 isAssistLoad 하나를 본다.
+  t.eq(await ev(() => ['어시스트풀업', '어시스트딥스', '밴드풀업', '풀업어시스트', '머신어시스트딥스', '어시스트친업', '풀업'].map(isAssistLoad)),
+    [true, true, true, false, false, false, false], '비율표에 있는 어시스트만 "보조 무게"로 본다');
+  const p5 = await t.open();
+  const ev5 = (fn, ...a) => p5.evaluate(fn, ...a);
+  const dir = await ev5((ns) => {
+    const d = currentDate;
+    state.days[d] = { meals: [], note: '', weight: 80, workouts: ns.map((n, i) => ({ id: 'x' + i, name: n,
+      sets: [{ weight: 20, reps: 10, done: true }, { weight: 20, reps: 10, done: true }] })) };
+    save();
+    return ns.map((n, i) => ({ n,
+      vol: volumeOf(state.days[d].workouts[i], d),
+      warmup: nextWarmup(state.days[d].workouts[i]).weight,
+      drop: nextDrop({ weight: 20, reps: 10 }, n).weight,
+      ph: setRowsHtml([{ weight: null, reps: 10 }], { key: '', w: 'a', v: 'b', d: 'c', dv: 'e', dx: 'f', name: n }).includes('placeholder="보조"') }));
+  }, ['어시스트풀업', '풀업어시스트']);
+  t.eq(dir[0], { n: '어시스트풀업', vol: 1200, warmup: 50, drop: 32.5, ph: true },
+    '비율표에 있는 어시스트: (80−20)×20 = 1,200kg · 워밍업·드롭은 핀을 올려 가볍게 · 칸은 "보조"');
+  t.eq(dir[1], { n: '풀업어시스트', vol: 400, warmup: 10, drop: 15, ph: false },
+    '비율표에 없는 이름: 일반 운동 그대로 (20×20 = 400kg · 워밍업·드롭은 무게의 절반·80% · 칸은 "맨몸")');
+  // 과부하 제안도 같은 판별을 쓴다 — 예전엔 여기만 뒤집혀서 "보조를 줄여 봐요"라고 했다
+  await ev5(([d, n]) => {
+    state.days = {};
+    state.days[d] = { meals: [], note: '', weight: 80, workouts: [{ id: 'q', name: n,
+      sets: [{ weight: 20, reps: 10, done: true }, { weight: 20, reps: 10, done: true }] }] };
+    currentDate = todayStr(); save();
+  }, [ago(3), '풀업어시스트']);
+  const ut = await ev5(() => overloadTip('풀업어시스트'));
+  t.eq([ut?.to, !!ut?.assist], [22.5, false], '비율표에 없는 이름은 무게를 올리라고 한다 (볼륨 계산과 같은 방향)');
+
   // ── 끝에서 끝까지: 폼으로 넣은 맨몸 운동이 카드 볼륨에 보인다 ──
   const p3 = await t.open();
   await p3.evaluate(() => { state.days[todayStr()] = state.days[todayStr()] || { meals: [], note: '', workouts: [] };

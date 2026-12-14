@@ -617,7 +617,7 @@ function nextWarmup(w) {
   const work = Number(workSets(w)[0]?.weight) || 0;
   const prev = Number(w.sets.filter((s) => s.warmup).at(-1)?.weight) || 0;
   // 보조 기구는 핀을 더 꽂는 쪽이 가볍다. 핀 0(맨몸)에서도 워밍업을 짤 수 있다.
-  if (isAssist(w.name) && bwBase(w.name)) {
+  if (isAssistLoad(w.name)) {
     return { weight: prev ? snap((prev + work) / 2) : scaleLoad(w.name, work, 0.5), reps: 10, done: false, warmup: true };
   }
   const raw = prev ? (prev + work) / 2 : work * 0.5;
@@ -660,12 +660,25 @@ function isAssist(name) {
 // 사용자 결정은 "PR은 횟수로"다(설계 문서: PR 경로는 안 건드린다 — 적은 무게가 부하일 때만 성립하는 말이었다).
 // 그래서 어시스트는 맨몸과 같이 **횟수**로 따진다: 무게를 0으로 읽으면 기존의 맨몸 갈래
 // (rm === 0 → 횟수 비교)가 그대로 적용되고 새 갈래를 만들 필요가 없다.
+// 적은 무게가 "보조(덜어 준) 무게"인가. **방향이 걸린 모든 곳이 이 하나를 쓴다.**
+// `isAssist`만 보면 안 된다: 이름에 '어시스'가 있어도 비율표(BW_LOAD)에 없으면 체중을 모르니
+// 뺄 수가 없다. 그런 이름('풀업어시스트' 등)을 반쪽만 뒤집으면 볼륨·워밍업·드롭은 일반 운동처럼
+// 세면서 과부하 제안만 "보조를 줄여 봐요"라고 말해 한 화면에서 방향이 엇갈렸다(2026-12-04).
+function isAssistLoad(name) {
+  return isAssist(name) && !!bwRatio(name);
+}
 function isOwnLoad(name) {
-  return !(isAssist(name) && bwRatio(name));
+  return !isAssistLoad(name);
 }
 // PR·1RM 계산에 쓸 무게. 집계(volumeOf)는 이걸 쓰지 않는다 — 볼륨은 체중 − 핀으로 센다.
 function prWeight(name, s) {
   return isOwnLoad(name) ? nonNeg(s?.weight) : 0;
+}
+// 세트를 여러 개 훑을 때 쓰는 모양. prWeight는 세트마다 metKey를 두 번 거쳐서,
+// 2년치에서 세트 루프 안에 두면 render가 눈에 보이게 밀린다 — 운동마다 한 번만 판별한다.
+function prWeigher(name) {
+  const own = isOwnLoad(name);
+  return (s) => (own ? nonNeg(s?.weight) : 0);
 }
 // 그 운동이 드는 체중 몫. 과거 기록은 그때 체중으로 계산된다(소모 칼로리와 같은 규칙).
 // 비율이 없는 운동은 0을 돌려주고 bodyWeight()를 아예 부르지 않는다(볼륨 집계가 느려지지 않게).
@@ -677,14 +690,14 @@ function bwBase(name, date = currentDate) {
 function loadOf(name, weight, date = currentDate) {
   const base = bwBase(name, date);
   if (!base) return nonNeg(weight);
-  return isAssist(name) ? Math.max(0, base - nonNeg(weight)) : base + nonNeg(weight);
+  return isAssistLoad(name) ? Math.max(0, base - nonNeg(weight)) : base + nonNeg(weight);
 }
 // 음수는 0으로 본다. 화면에서는 못 넣게 막지만, 다른 기기에서 망가진 값이 넘어오면
 // 볼륨이 음수가 되어 합계·그래프가 통째로 어긋난다.
 // date는 그 기록의 날짜다 — 안 넘기면 보고 있는 날 체중으로 과거 볼륨을 계산한다(과거는 그때 체중으로).
 function volumeOf(w, date = currentDate) {
   const base = bwBase(w.name, date);                       // 운동마다 한 번만 (세트마다 부르면 느리다)
-  const assist = base ? isAssist(w.name) : false;
+  const assist = isAssistLoad(w.name);
   const load = base
     ? (x) => (assist ? Math.max(0, base - nonNeg(x.weight)) : base + nonNeg(x.weight))
     : (x) => nonNeg(x.weight);
@@ -704,7 +717,7 @@ function bwHintText(name) {
   const r = bwRatio(name);
   if (!r) return '';
   const kg = Math.round(bwBase(name));
-  return isAssist(name)
+  return isAssistLoad(name)
     ? `<span class="muted">보조 무게를 기구에 보이는 그대로 적으세요 — 체중 ${kg}kg에서 빼서 볼륨을 세요.</span><br>`
     : `<span class="muted">체중의 ${Math.round(r * 100)}%(${kg}kg)를 볼륨에 넣어 세요.</span><br>`;
 }
@@ -715,9 +728,9 @@ function scaleLoad(name, weight, f, date = currentDate) {
   const step = Number(state.profile.weightStep) || 2.5;
   const snap = (x) => Math.round(Math.round(x / step) * step * 100) / 100;
   const w = nonNeg(weight);
-  if (!isAssist(name)) return snap(w * f);
-  const base = bwBase(name, date);
-  return base ? Math.min(base, Math.max(0, snap(base - (base - w) * f))) : snap(w * f);
+  if (!isAssistLoad(name)) return snap(w * f);
+  const base = bwBase(name, date);    // isAssistLoad면 비율·체중이 둘 다 0보다 커서 base > 0
+  return Math.min(base, Math.max(0, snap(base - (base - w) * f)));
 }
 // 드롭세트: 한 세트 안에서 무게를 내려 바로 이어 한 것. set.drops = [{ weight, reps }, …] (없으면 보통 세트)
 // 세트 수는 1세트로 세고, 볼륨·횟수에는 드롭까지 더한다. 최고 기록·1RM·과부하 제안은 본 세트(첫 무게)로 본다.
@@ -783,7 +796,7 @@ function copySet(s) {
 function nextDrop(prev, name = '') {
   const step = Number(state.profile.weightStep) || 2.5;
   const w = Number(prev.weight) || 0;
-  if (isAssist(name) && bwBase(name)) return { weight: scaleLoad(name, w, 0.8), reps: Number(prev.reps) || 10 };
+  if (isAssistLoad(name)) return { weight: scaleLoad(name, w, 0.8), reps: Number(prev.reps) || 10 };
   const weight = w > 0 ? Math.max(step, Math.round(Math.round(w * 0.8 / step) * step * 100) / 100) : null;
   return { weight, reps: Number(prev.reps) || 10 };
 }
@@ -868,28 +881,55 @@ function oneRM(weight, reps) {
 }
 // 모든 날짜를 통틀어 이 운동의 최고 기록. 중량이 없는 맨몸 운동은 횟수로 따진다.
 // 동점이면 먼저 세운 날이 남아서, 예전 기록을 다시 찍은 날은 신기록으로 치지 않는다.
-function personalBest(name) {
+// a가 b보다 센 기록인가: 1RM → 같으면 더 무겁게 든 쪽 → 무게가 없으면(맨몸·어시스트) 횟수.
+// 화면과 정리 글이 **같은 함수**를 써야 "카드엔 신기록인데 정리 글엔 없다"가 안 생긴다
+// (report.js의 rpBetter가 이걸 부른다).
+function betterRec(a, b) {
+  if (!a) return false;
+  if (!b) return true;
+  return a.rm > b.rm || (a.rm === b.rm && a.weight > b.weight) || (!a.rm && !b.rm && a.reps > b.reps);
+}
+// 운동 하나(카드)의 가장 센 세트
+function workoutTop(w) {
+  let top = null;
+  const weigh = prWeigher(w.name);          // 어시스트는 0 → "무게가 없으면 횟수로" 갈래를 탄다
+  for (const s of countedSets(w)) {
+    const weight = weigh(s);
+    const reps = Number(s.reps) || 0;
+    if (!weight && !reps) continue;
+    const rec = { weight, reps, rm: oneRM(weight, reps) };
+    if (betterRec(rec, top)) top = rec;
+  }
+  return top;
+}
+// 그 운동의 최고 기록과, 그 날 신기록을 세운 **카드 하나**의 id를 한 번 훑어서 같이 낸다.
+// 신기록 규칙 (정리 글과 같다):
+//  · **그 전 날짜**까지의 최고를 넘겼을 때만 — 처음 해 본 날은 비교할 게 없다.
+//  · 같은 날 여러 줄로 적었으면 실제로 넘긴 한 줄에만. 예전엔 9/28 바벨로우를 세 줄로 적으면
+//    카드·달력·오운완에서 **셋 다** 신기록이 됐다(정리 글만 맞았다, 2026-12-04).
+// 두 번 훑지 않으려고 하나로 묶었다 — 카드는 최고 기록 글과 신기록 배지를 같이 쓴다.
+function exBest(name, date) {
   const key = metKey(name);
-  let best = null;
+  let best = null, bestDate = null, before = null, dayTop = null, dayId = null;
   // 날짜 오름차순으로 봐야 동점일 때 "먼저 세운 날"이 남는다.
   // (Object.entries는 키를 만든 순서라 날짜순이 아니다)
-  for (const date of Object.keys(state.days).sort()) {
-    for (const w of state.days[date].workouts) {
+  for (const d of Object.keys(state.days).sort()) {
+    if (d === date) before = best;              // 그 전 날짜까지의 최고 (그 날 기록을 보기 전에 찍어 둔다)
+    for (const w of state.days[d].workouts) {
       if (metKey(w.name) !== key) continue;
-      for (const s of countedSets(w)) {
-        const weight = prWeight(w.name, s);     // 어시스트는 0 → 아래 "맨몸은 횟수로" 갈래를 탄다
-        const reps = Number(s.reps) || 0;
-        if (!weight && !reps) continue;
-        const rm = oneRM(weight, reps);
-        const better = !best
-          || rm > best.rm
-          || (rm === best.rm && weight > best.weight)   // 같은 1RM이면 더 무겁게 든 쪽
-          || (!rm && !best.rm && reps > best.reps);     // 맨몸 운동은 횟수로
-        if (better) best = { weight, reps, rm, date };
-      }
+      const top = workoutTop(w);
+      if (betterRec(top, best)) { best = top; bestDate = d; }
+      if (d === date && betterRec(top, dayTop)) { dayTop = top; dayId = w.id; }
     }
   }
-  return best;
+  return {
+    best: best ? { ...best, date: bestDate } : null,
+    prId: before && betterRec(dayTop, before) ? dayId : null,
+  };
+}
+// 모든 날짜를 통틀어 이 운동의 최고 기록 (신기록 배지는 exBest의 prId로 본다)
+function personalBest(name) {
+  return exBest(name, null).best;
 }
 
 // ---------- 점진적 과부하 제안 ----------
@@ -936,7 +976,7 @@ function overloadTip(name, before = currentDate) {
     // 세트마다 무게가 달랐으면(피라미드 등) 첫 세트 무게만 말하면 틀린 말이 된다
     const varied = new Set(sets.map((x) => Number(x.weight) || 0)).size > 1;
     // 보조 기구는 핀을 **내리는** 것이 무게를 올리는 것이다 (0 아래로는 갈 곳이 없다 = 맨몸)
-    const assist = isAssist(name);
+    const assist = isAssistLoad(name);
     const to = assist ? Math.max(0, Math.round((weight - step) * 100) / 100) : Math.round((weight + step) * 100) / 100;
     return { kind: 'weight', from: weight, to, step, varied, ...(assist ? { assist } : {}), ...(easy ? { easy } : {}), reps: target, date: last.date };
   }
@@ -1768,16 +1808,17 @@ function renderWorkouts() {
     const vol = volumeOf(w, currentDate);
     const cardio = cardioMode(w);
     const done = doneCount(w);
-    const pr = personalBest(w.name);
+    const { best: pr, prId } = exBest(w.name, currentDate);
     const prText = !pr ? ''
       : pr.rm ? `최고 ${pr.weight} kg × ${pr.reps}회 <span class="muted">(1RM ${pr.rm}kg)</span>`
       : `최고 ${pr.reps}회`;
-    const isNewPr = pr && pr.date === currentDate;   // 보고 있는 날에 세운 기록
+    const isNewPr = prId === w.id;   // 예전 날짜의 최고를 넘긴 그 한 줄에만
     const last = lastRecord(w.name);
     const tip = overloadTip(w.name);
     const stall = plateauFor(w.name, tip);
     const rest = avgRest(w);
-    const todayRm = Math.max(0, ...countedSets(w).map((x) => oneRM(prWeight(w.name, x), Number(x.reps) || 0)));
+    const rmWeigh = prWeigher(w.name);
+    const todayRm = Math.max(0, ...countedSets(w).map((x) => oneRM(rmWeigh(x), Number(x.reps) || 0)));
     // 접은 카드엔 이름과 세트 수만 (사용자: "주저리주저리 말고 종목·세트만, 누르면 열리게").
     // 속은 펼쳤을 때만 그린다 — 운동이 많은 날 세트 표를 다 그리면 그만큼 느려진다.
     const open = exOpen.has(w.id);
@@ -2657,7 +2698,7 @@ function setPlateCfg(change) {
 function warmupRamp(name, work) {
   const W = Number(work) || 0;
   // 보조 기구는 핀이 클수록 가볍다 — 비율을 핀 무게로 뒤집고(scaleLoad), 핀 0(맨몸)에서도 짤 수 있다.
-  const assist = isAssist(name) && bwBase(name) > 0;
+  const assist = isAssistLoad(name);
   if (!(W > 0) && !assist) return [];
   const step = Number(state.profile.weightStep) || 2.5;
   const round = (x) => Math.round(Math.round(x / step) * step * 100) / 100;
@@ -3085,7 +3126,8 @@ function renderExSheet() {
         ${heroSub ? `<span class="ex-hero-sub">${heroSub}</span>` : ''}
       </div>
       ${grew === null ? '' : `<div class="ex-hero-side">
-        ${grew === 0 ? '' : `<span class="ex-delta${grew > 0 ? '' : ' flat'}">${grew > 0 ? '+' : ''}${grew.toLocaleString()}${unit}</span>`}
+        ${/* 머리 숫자가 "최고"라서 늘어난 양은 음수가 될 수 없다 (0이면 읽을 게 없어 숨긴다) */ ''}
+        ${grew === 0 ? '' : `<span class="ex-delta">+${grew.toLocaleString()}${unit}</span>`}
         <span class="muted">처음 ${series[0].value.toLocaleString()}${unit}</span>
       </div>`}
     </div>`;
@@ -3119,6 +3161,8 @@ function renderExSheet() {
   }
 
   // ── 기록 표: 날짜 · 그 날 가장 센 세트 · 세트 수 · 볼륨(막대) ──
+  // 어시스트는 적은 무게가 부하가 아니다. 운동마다 한 번만 판별한다 — 세트 루프 안에서 metKey를 거치면 느리다.
+  const topWeigh = prWeigher(name);
   const rowAmt = (w, date) => (mode === 'cardio' ? nonNeg(cardioSum(w)[cardioKm ? 'km' : 'min'])
     : mode === 'lift' ? volumeOf(w, date)
       : countedSets(w).reduce((n, s) => n + setReps(s), 0));
@@ -3141,7 +3185,7 @@ function renderExSheet() {
     } else {
       // 그 날 가장 센 세트 (1RM 기준, 맨몸은 횟수)
       const top = counted.slice().sort((a, b) =>
-        (oneRM(prWeight(name, b), Number(b.reps) || 0) - oneRM(prWeight(name, a), Number(a.reps) || 0))
+        (oneRM(topWeigh(b), Number(b.reps) || 0) - oneRM(topWeigh(a), Number(a.reps) || 0))
         || ((Number(b.reps) || 0) - (Number(a.reps) || 0)))[0];
       const topText = !top ? '<i>-</i>'
         : Number(top.weight) ? `${Number(top.weight)}<i>kg×${Number(top.reps) || 0}</i>`
@@ -3273,11 +3317,14 @@ function weekReport(endDate = currentDate) {
   const now = sum(shiftDate(endDate, -6), endDate);
   const prev = sum(shiftDate(endDate, -13), shiftDate(endDate, -7));
   const prs = [];
+  const prKeys = new Set();     // 다른 이름으로 적은 같은 운동이 두 번 올라오지 않게 (사레레 = 사이드레터럴레이즈)
   for (let i = 0; i < 7; i++) {
     const d = shiftDate(endDate, -i);
     (state.days[d]?.workouts || []).forEach((w) => {
-      const pb = personalBest(w.name);
-      if (pb && pb.date === d && !prs.includes(w.name)) prs.push(w.name);
+      if (exBest(w.name, d).prId !== w.id) return;
+      if (prKeys.has(metKey(w.name))) return;
+      prKeys.add(metKey(w.name));
+      prs.push(w.name);
     });
   }
   return { now, prev, prs };
@@ -3644,8 +3691,7 @@ function setChipList(w) {
 function calExHtml(w, date) {
   const cardio = cardioMode(w);
   const chips = setChipList(w).join('');
-  const pb = personalBest(w.name);
-  const pr = pb?.date === date && lastRecord(w.name, date) ? '<span class="cal-pr" title="신기록">PR</span>' : '';
+  const pr = exBest(w.name, date).prId === w.id ? '<span class="cal-pr" title="신기록">PR</span>' : '';
   const vol = volumeOf(w, date);
   const n = countedSets(w).length;
   const sum = cardio ? cardioSummary(w)
@@ -3743,7 +3789,7 @@ function setRowsHtml(rows, a) {
   if (rows.some(isCardioSet)) return cardioRowsHtml(rows, a);
   const no = (i) => rows.slice(0, i + 1).filter((x) => !x.warmup).length;
   // 보조 기구는 적는 무게가 "핀 무게"다. 빈칸(0)은 보조 없이 = 맨몸.
-  const ph = isAssist(a.name ?? '') ? '보조' : '맨몸';
+  const ph = isAssistLoad(a.name ?? '') ? '보조' : '맨몸';
   return rows.map((s, i) => `
     <div class="perset-row">
       <button type="button" class="perset-no ${s.warmup ? 'warm' : ''}" data-${a.w}="${a.key}${i}" aria-pressed="${!!s.warmup}" title="누르면 워밍업 ↔ 본 세트">${s.warmup ? '워밍업' : `${no(i)}세트`}</button>

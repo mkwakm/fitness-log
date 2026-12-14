@@ -36,10 +36,8 @@ function rpTop(w) {
   }
   return best;
 }
-function rpBetter(a, b) {      // a가 b보다 센 기록인지
-  if (!b) return !!a;
-  if (!a) return false;
-  return a.rm > b.rm || (a.rm === b.rm && a.weight > b.weight) || (!a.rm && !b.rm && a.reps > b.reps);
+function rpBetter(a, b) {      // a가 b보다 센 기록인지 — 화면과 같은 규칙을 쓴다 (app.js)
+  return betterRec(a, b);
 }
 function rpTopText(t) {
   if (!t) return '-';
@@ -62,22 +60,30 @@ function rpExercises(dates) {
   for (const date of dates) {
     for (const w of state.days[date].workouts) {
       const key = metKey(w.name);
-      if (!ex.has(key)) ex.set(key, { name: w.name, part: partOf(w.name), days: [], sets: 0, best: null, bestDate: null, before: null, records: new Set() });
+      if (!ex.has(key)) ex.set(key, { name: w.name, part: partOf(w.name), days: [], sets: 0, best: null, bestDate: null, records: new Set() });
       const e = ex.get(key);
       e.name = w.name;                       // 최근에 쓴 이름으로 부른다
-      if (e.days.at(-1)?.date !== date) {
-        e.days.push({ date, ws: [] });
-        e.before = e.best;                   // 그 전 날짜까지의 최고 — 같은 날 앞 세트를 넘긴 건 신기록이 아니다
-      }
+      if (e.days.at(-1)?.date !== date) e.days.push({ date, ws: [] });
       e.days.at(-1).ws.push(w);
       e.sets += countedSets(w).length;
       const top = rpTop(w);
-      // 예전 기록을 넘긴 날만 (처음 해 본 날은 비교할 게 없다)
-      if (e.before && rpBetter(top, e.before)) e.records.add(date);
       if (rpBetter(top, e.best)) {
         e.best = top;
         e.bestDate = date;
       }
+    }
+  }
+  // 신기록을 세운 **줄 하나**를 고른다 (화면과 같은 규칙):
+  //  · 그 전 **날짜**까지의 최고를 넘겼을 때만 — 처음 해 본 날은 비교할 게 없다
+  //  · 같은 날 여러 줄로 적었으면 그 날 가장 센 줄에만. 날짜로 기억하면 그 날 모든 줄에
+  //    "· 신기록"이 붙는다(9/28 바벨로우를 세 줄로 적으면 셋 다 — 사다리는 맞았는데 표시가 틀렸다).
+  for (const e of ex.values()) {
+    let before = null;
+    for (const d of e.days) {
+      const win = d.ws.reduce((a, w) => { const top = rpTop(w); return rpBetter(top, a?.top) ? { w, top } : a; }, null);
+      if (!win) continue;
+      if (before && rpBetter(win.top, before)) e.records.add(win.w.id);
+      if (rpBetter(win.top, before)) before = win.top;
     }
   }
   return ex;
@@ -187,7 +193,7 @@ function rpDay(date, ex) {
     for (const w of run) {
       const checks = w.sets.some((s) => s.done);
       const v = volumeOf(w, date);
-      const rec = ex.get(metKey(w.name))?.records.has(date) ? ' · 신기록' : '';
+      const rec = ex.get(metKey(w.name))?.records.has(w.id) ? ' · 신기록' : '';
       out.push(`- ${w.name} [${partOf(w.name)}]${tag}: ${w.sets.map((s) => rpSet(s, checks)).join(', ') || '세트 없음'}` +
         `${v ? ` · ${rpNum(v)}kg` : ''}${Number(w.minutes) > 0 ? ` · ${w.minutes}분` : ''}${rec}`);
       if (w.note) out.push(`  메모: ${w.note}`);

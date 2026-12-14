@@ -596,7 +596,6 @@ body.sheet-open { overflow: hidden; }
   display: inline-block; padding: 2px 7px; border-radius: var(--r-sm);
   background: var(--accent-soft); color: var(--accent); font-size: 0.82rem; font-weight: 800;
 }
-.ex-delta.flat { background: var(--card); color: var(--muted); }
 .ex-hero-side .muted { display: block; margin-top: 3px; font-size: 0.72rem; }
 
 .ex-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }

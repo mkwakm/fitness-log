@@ -36,6 +36,53 @@ export default async function (t) {
   await seed(page, [[-1, [['턱걸이', [[null, 8], [null, 12]]]]]]);
   t.eq(await page.evaluate(() => personalBest('턱걸이').reps), 12, '맨몸 운동은 횟수로');
 
+  // ── 신기록 판정은 화면 넷이 같은 규칙을 쓴다 (2026-12-04에 찾은 결함) ──
+  // 규칙: **그 전 날짜**의 최고를 넘긴 **한 줄**에만. 예전엔 카드·달력·오운완이 제각각이었다.
+  //  · 같은 날 같은 운동을 세 줄로 적으면 셋 다 신기록이 됐다 (9/28 바벨로우 — 정리 글만 맞았다)
+  //  · 처음 해 본 운동을 카드·주간 리포트만 신기록으로 봤다
+  const prAll = async (d) => {
+    await tab(page, 'history');
+    await page.evaluate((x) => { calPick = x; calMonth = x.slice(0, 7); renderHistory(); }, d);
+    const cal = await page.locator('#calDetail .cal-pr').count();
+    await tab(page, 'workouts');
+    return page.evaluate(([date, cal]) => ({
+      card: document.querySelectorAll('#workoutList .new-pr').length,
+      cal,
+      share: shareCardData(date).exercises.filter((x) => x.pr).length,
+      week: weekReport(date).prs,
+      report: (recordText().match(/신기록/g) || []).length,
+    }), [d, cal]);
+  };
+  // ① 같은 날 같은 운동 세 줄 — 실제로 넘긴 한 줄에만
+  await seed(page, [[-14, [['바벨로우', [[60, 10]]]]],
+    [0, [['바벨로우', [[70, 10]]]], ['바벨로우', [[65, 10]]], ['바벨로우', [[62.5, 8]]]]]);
+  await page.evaluate(() => {   // seed는 한 날에 운동 하나씩이라 직접 세 줄로 만든다
+    const d = todayStr();
+    state.days[d].workouts = [[70, 10], [65, 10], [62.5, 8]].map(([weight, reps], i) =>
+      ({ id: `row${i}`, name: '바벨로우', minutes: null, sets: [{ weight, reps, done: true }] }));
+    save(); render();
+  });
+  await openAllEx(page);
+  t.eq(await prAll(ago(0)), { card: 1, cal: 1, share: 1, week: ['바벨로우'], report: 1 },
+    '같은 날 세 줄 중 신기록은 한 줄 (카드·달력·오운완·주간·정리 글이 같은 답)');
+  t.eq(await page.evaluate(() => exBest('바벨로우', todayStr()).prId), 'row0',
+    '신기록 배지는 실제로 넘긴 줄(70kg)에 붙는다');
+
+  // ② 처음 해 본 운동은 비교할 게 없다
+  await seed(page, [[0, [['랫풀다운', [[50, 10]]]]]]);
+  t.eq(await prAll(ago(0)), { card: 0, cal: 0, share: 0, week: [], report: 0 },
+    '처음 해 본 운동은 어느 화면에서도 신기록이 아니다');
+
+  // ③ 다른 이름으로 적은 같은 운동이 주간 리포트에 두 번 올라오지 않는다
+  await seed(page, [[-10, [['사이드레터럴레이즈', [[10, 12]]]]], [-1, [['사레레', [[12.5, 12]]]]]]);
+  await page.evaluate(() => {
+    const d = shiftDate(todayStr(), -1);
+    state.days[d].workouts.push({ id: 'lat2', name: '사이드레터럴레이즈', minutes: null, sets: [{ weight: 15, reps: 12, done: true }] });
+    save(); render();
+  });
+  t.eq(await page.evaluate(() => weekReport(todayStr()).prs.length), 1,
+    '별칭으로 적은 같은 운동은 주간 리포트에 한 번만 (사레레 = 사이드레터럴레이즈)');
+
   // ── 점진적 과부하 제안 ──
   const tip = async (sets) => { await seed(page, [[-2, [['벤치프레스', sets, 30]]]]); return page.evaluate(() => overloadTip('벤치프레스')); };
   t.eq(await tip([[60, 10], [60, 10], [60, 10], [60, 10]]), { kind: 'weight', from: 60, to: 62.5, step: 2.5, varied: false, reps: 10, date: ago(2) }, '다 채웠으면 +2.5kg');

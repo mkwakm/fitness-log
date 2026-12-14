@@ -32,8 +32,9 @@ function shareCardData(date) {
     }
     const best = !top ? (Number(w.minutes) > 0 ? `${w.minutes}분` : '')
       : top.weight ? `${top.weight}kg × ${top.reps}` : `${top.reps}회`;
-    // 신기록은 예전 기록을 넘긴 것만 (처음 해 본 운동은 비교할 게 없다)
-    const pr = personalBest(w.name)?.date === date && !!lastRecord(w.name, date);
+    // 신기록은 예전 **날짜**의 최고를 넘긴 한 줄만 (처음 해 본 운동은 비교할 게 없고,
+    // 같은 날 여러 줄로 적었어도 실제로 넘긴 줄에만 붙는다 — 화면·정리 글과 같은 규칙)
+    const pr = exBest(w.name, date).prId === w.id;
     return { name: w.name, sets: counted.length, best, pr };
   });
   return {
