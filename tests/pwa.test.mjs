@@ -1,6 +1,7 @@
 // 서비스워커·오프라인·업데이트. file://에선 안 돌아서 작은 서버로 띄운다.
 import { serve, wait, tab, ROOT } from './lib.mjs';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 
 export default async function (t) {
@@ -61,6 +62,42 @@ export default async function (t) {
     t.eq(meta.lang, 'ko', 'lang=ko');
     t.ok(/width=device-width/.test(meta.vp), 'viewport');
     t.eq(meta.noName, 0, '보이는 버튼은 모두 이름이 있음 (화면 읽기 프로그램)');
+
+    // ── 바깥으로 나가는 요청은 서비스워커가 손대지 않는다 (2026-12-04에 찾은 결함) ──
+    // 예전엔 모든 fetch를 가로채 앱 캐시에 넣어서 셋이 났다:
+    //  ① Cache.put은 GET이 아니면 TypeError — 드라이브 저장·Gist 쓰기마다 처리 안 된 거부
+    //  ② 캐시는 요청을 헤더째 저장한다 — Gist 토큰(Authorization)이 캐시 저장소에 남았다
+    //  ③ 오프라인에서 낡은 API 응답을 성공처럼 돌려줬다
+    await page.context().setOffline(false);
+    const api = createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'GET, POST, PATCH' });
+      res.end('{"ok":1}');
+    });
+    await new Promise((r) => api.listen(0, '127.0.0.1', r));
+    const apiUrl = `http://127.0.0.1:${api.address().port}/gists/abc`;
+    const leaked = await page.evaluate(async (url) => {
+      await fetch(url, { headers: { Authorization: 'token ghp_TESTONLY' } }).then((r) => r.text());
+      await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'x' }).then((r) => r.text());
+      await new Promise((r) => setTimeout(r, 400));
+      const out = [];
+      for (const n of await caches.keys()) {
+        for (const k of await (await caches.open(n)).keys()) {
+          if (k.url.includes('/gists/')) out.push({ cache: n, method: k.method, auth: k.headers.get('authorization') });
+        }
+      }
+      return out;
+    }, apiUrl);
+    await new Promise((r) => api.close(r));
+    t.eq(leaked, [], '외부 API 요청이 앱 캐시에 안 들어간다 (토큰은 fitness-log-sync에만 있어야 한다)');
+
+    // 앱 파일(같은 출처 GET)은 그대로 캐시한다
+    t.ok(await page.evaluate(async () => {
+      await fetch('manifest.json').then((r) => r.text());
+      const c = await caches.open((await caches.keys()).find((k) => k !== 'fitness-log-ai'));
+      return (await c.keys()).some((k) => k.url.endsWith('manifest.json'));
+    }), '앱 파일은 여전히 캐시된다');
+
     t.noErrors(page);
   } finally {
     await srv.close();
